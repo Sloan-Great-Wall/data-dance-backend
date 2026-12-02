@@ -2,6 +2,12 @@
 
 一个基于Node.js的Web3数字身份和数据资产管理平台后端服务。
 
+## 文档入口
+
+- 接口与认证见 [API 文档](api-doc.md)、[TGE 单点登录](docs/TGE_SSO.md)和[邮箱验证码回执](docs/EMAIL_OTP_DELIVERY_RECEIPTS.md)。
+- 数据包结构见[数据包架构](docs/DATA_PACK_ARCHITECTURE.md)。后台运营接口见[运营管理说明](docs/OPS_ADMIN.md)。
+- 部署与验收见[服务部署说明](deploy/new-stack/README.md)和[钱包流程验收说明](deploy/wallet-journey/README.md)。
+
 ## 🚀 快速开始
 
 ### 环境要求
