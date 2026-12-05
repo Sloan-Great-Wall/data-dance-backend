@@ -97,6 +97,24 @@ const upload = async (userId, items) => {
   const result = await quiet(() => uploadCrawlerData(items.map((i) => structuredClone(i)), userId));
   return [result.uploadedCount, result.duplicatesCount, result.pointsEarned];
 };
+// Older clients already wrote these rows before the ownership check existed.
+async function seedLegacy(userId, caption) {
+  const row = item(PROFILE, caption);
+  await prisma.crawlerData.create({ data: {
+    userId, source: row.source, payload: row.payload, metadata: row.metadata,
+    sourceId: extractSourceId(row.source, row.payload, row.metadata),
+    contentHash: generateContentHash(row.payload, { source: row.source, userId }),
+  } });
+}
+
+async function rejectedUpload(userId, records) {
+  const result = await quiet(() => uploadCrawlerData(structuredClone(records), userId));
+  assert.equal(result.uploadedCount, 0);
+  assert.equal(result.pointsEarned, 0);
+  assert.equal(result.duplicateDetails.length, records.length);
+  for (const detail of result.duplicateDetails) assert.equal(detail.reason, 'validation_error');
+}
+
 const rowsOf = (userId) => prisma.crawlerData.rows.filter((r) => r.userId === userId);
 
 describe('Facebook post identity', () => {
@@ -197,7 +215,7 @@ describe('Facebook uploads (in-memory store)', () => {
 
   it('c3: a row from an earlier App version, then the post link with the same title, is a duplicate', async () => {
     // An earlier App version: the profile page as href; two posts with one caption were one row.
-    assert.deepEqual(await upload('user-a', [item(PROFILE, CAPTION.market), item(PROFILE, CAPTION.ferry), item(PROFILE, CAPTION.morning)]), [3, 0, 3]);
+    for (const caption of [CAPTION.market, CAPTION.ferry, CAPTION.morning]) await seedLegacy('user-a', caption);
     const page = [item(MARKET, CAPTION.market), item(FERRY, CAPTION.ferry), item(MORNING_1, CAPTION.morning), item(MORNING_2, CAPTION.morning)];
     assert.deepEqual(await upload('user-a', page), [0, 4, 0]);
     assert.deepEqual(await upload('user-a', page), [0, 4, 0]);
@@ -207,67 +225,51 @@ describe('Facebook uploads (in-memory store)', () => {
   it('a row from an earlier App version under another title: the post is stored once (accepted)', async () => {
     // The earlier version read a long comment as the title, or the caption was edited since: that
     // title key does not match, so the post is stored once under its permalink, then is a duplicate.
-    assert.deepEqual(await upload('user-a', [item(PROFILE, CAPTION.comment)]), [1, 0, 1]);
+    await seedLegacy('user-a', CAPTION.comment);
     assert.deepEqual(await upload('user-a', [item(TRAIL, CAPTION.trail)]), [1, 0, 1]);
     assert.deepEqual(await upload('user-a', [item(TRAIL, CAPTION.trail)]), [0, 1, 0]);
     assert.deepEqual(rowsOf('user-a').map((r) => r.sourceId), [`title:facebook.com:${CAPTION.comment.toLowerCase()}:`, `title:post:${TRAIL}`]);
   });
 
-  it('the post link first, then an earlier App version with the same title: a duplicate', async () => {
-    // 2.0.6 stores the posts under their permalinks; a second device still on an earlier version
-    // sends the profile page, so its rows are keyed by title.
-    const page = [item(MARKET, CAPTION.market), item(FERRY, CAPTION.ferry), item(MORNING_1, CAPTION.morning), item(MORNING_2, CAPTION.morning)];
-    assert.deepEqual(await upload('user-a', page), [4, 0, 4]);
-    const earlier = [item(PROFILE, CAPTION.market), item(PROFILE, CAPTION.ferry), item(PROFILE, CAPTION.morning)];
-    assert.deepEqual(await upload('user-a', earlier), [0, 3, 0]);
-    assert.deepEqual(await upload('user-a', earlier), [0, 3, 0]);
-    // a post the earlier version reads under another title is new to this key (accepted), as is a new post
-    assert.deepEqual(await upload('user-a', [item(PROFILE, CAPTION.marketEdited), item(PROFILE, CAPTION.trail)]), [2, 0, 2]);
-    assert.equal(rowsOf('user-a').length, 6);
-  });
-
-  it('the post link and the title key of one post in one upload: one record, whichever comes first', async () => {
-    assert.deepEqual(await upload('user-a', [item(MARKET, CAPTION.market), item(PROFILE, CAPTION.market)]), [1, 1, 1]);
-    assert.deepEqual(await upload('user-n', [item(PROFILE, CAPTION.ferry), item(FERRY, CAPTION.ferry)]), [1, 1, 1]);
-    // two posts with one caption stay two records; a title-keyed copy of that caption is one of them
-    assert.deepEqual(await upload('user-m', [item(MORNING_1, CAPTION.morning), item(MORNING_2, CAPTION.morning), item(PROFILE, CAPTION.morning)]), [2, 1, 2]);
-  });
-
-  it('the lookup is per user: another user who holds the post under its permalink does not count', async () => {
-    assert.deepEqual(await upload('user-n', [item(MARKET, CAPTION.market)]), [1, 0, 1]);
-    const other = 'https://www.facebook.com/profile.php?id=100002';
-    assert.deepEqual(await upload('user-m', [item(other, CAPTION.market, other)]), [1, 0, 1]);
-  });
-
-  it('a title-keyed upload looks up permalink rows only when it has Facebook items keyed by title', async () => {
+  it('rejects new profile-only submissions, leaving previously accepted posts intact', async () => {
     assert.deepEqual(await upload('user-a', [item(MARKET, CAPTION.market)]), [1, 0, 1]);
+    await rejectedUpload('user-a', [item(PROFILE, CAPTION.market), item(PROFILE, CAPTION.trail)]);
+    assert.deepEqual(rowsOf('user-a').map(row => row.sourceId), [`title:post:${MARKET}`]);
+  });
+
+  it('accepts only the published post in a mixed upload, in either order', async () => {
+    const published = item(MARKET, CAPTION.market);
+    const profile = item(PROFILE, CAPTION.market);
+    assert.deepEqual(await upload('user-a', [published, profile]), [1, 0, 1]);
+    assert.deepEqual(await upload('user-n', [profile, published]), [1, 0, 1]);
+    assert.deepEqual(await upload('user-m', [item(MORNING_1, CAPTION.morning), item(MORNING_2, CAPTION.morning), profile]), [2, 0, 2]);
+  });
+
+  it('a stored legacy record under another user cannot suppress an owned post', async () => {
+    await seedLegacy('user-m', CAPTION.market);
+    assert.deepEqual(await upload('user-n', [item(MARKET, CAPTION.market)]), [1, 0, 1]);
+    assert.deepEqual([rowsOf('user-n').length, rowsOf('user-m').length], [1, 1]);
+  });
+
+  it('looks up a published post with its legacy title per user and rejects a profile before lookup', async () => {
     const reads = [];
     const findMany = prisma.crawlerData.findMany;
-    prisma.crawlerData.findMany = async (args) => {
-      reads.push(args.where);
-      return findMany(args);
-    };
+    prisma.crawlerData.findMany = async args => { reads.push(args.where); return findMany(args); };
     try {
-      await upload('user-a', [item(FERRY, CAPTION.ferry)]);
-      const meta = { sourceUrl: 'https://x.com/home', host: 'x.com', extract: 'generic' };
-      await upload('user-a', [{ source: 'x', type: 'post', timestamp: '2026-10-14T01:00:00.000Z', metadata: meta, payload: { title: CAPTION.market, date: '', href: 'https://x.com/home' } }]);
-      assert.equal(reads.some((where) => where.sourceId && where.sourceId.startsWith), false);
-      await upload('user-a', [item(PROFILE, CAPTION.market)]);
+      await upload('user-n', [item(MARKET, CAPTION.market)]);
+      const legacyKey = legacyPostTitleSourceId('facebook', item(MARKET, CAPTION.market).payload, item(MARKET, '').metadata);
+      assert.ok(reads.some(where => where.userId === 'user-n' && where.OR?.some(pair => pair.sourceId === legacyKey)));
+      reads.length = 0;
+      await rejectedUpload('user-n', [item(PROFILE, CAPTION.market)]);
+      assert.equal(reads.length, 0);
     } finally {
       prisma.crawlerData.findMany = findMany;
     }
-    const lookups = reads.filter((where) => where.sourceId && where.sourceId.startsWith);
-    assert.deepEqual(lookups, [{ userId: 'user-a', source: { in: ['facebook'] }, sourceId: { startsWith: 'title:post:' } }]);
   });
 
-  it('rows with a Facebook link as order id: each video of a page is a record of its own, per user', async () => {
-    // Before, every row with this link shared one key across all users.
-    assert.deepEqual(await upload('user-n', [linkAsId(VIDEOS, CAPTION.trail), linkAsId(VIDEOS, CAPTION.ferry)]), [2, 0, 2]);
-    assert.deepEqual(await upload('user-n', [linkAsId(VIDEOS, CAPTION.trail), linkAsId(VIDEOS, CAPTION.ferry)]), [0, 2, 0]);
-    assert.deepEqual(rowsOf('user-n').map((r) => r.sourceId), [CAPTION.trail, CAPTION.ferry].map((c) => `title:facebook.com:${c.toLowerCase()}:`));
-    assert.deepEqual(await upload('user-m', [linkAsId(VIDEOS, CAPTION.market)]), [1, 0, 1]);
-    // an earlier App version's row of one of them (the profile page as href) is the same title key
-    assert.deepEqual(await upload('user-n', [item(PROFILE, CAPTION.trail)]), [0, 1, 0]);
+  it('rejects video page links without a published post identity', async () => {
+    await rejectedUpload('user-a', [linkAsId(VIDEOS, CAPTION.trail), linkAsId(VIDEOS, CAPTION.ferry)]);
+    assert.equal(rowsOf('user-a').length, 0);
   });
 
   it('the older title key is read for Facebook only', async () => {
