@@ -11,6 +11,8 @@ const { normalizeEmail } = require('../utils/emailMask');
 const { createLogger } = require('../utils/logger');
 const { performance } = require('node:perf_hooks');
 
+const { loginFlow } = require('../middlewares/loginTiming');
+
 const logger = createLogger('emailOtp');
 
 function findUsersByEmail(email) {
@@ -56,11 +58,11 @@ async function createEmailOtpUser(email) {
 // Observe the route's actual result, including 429 responses produced before the handler.
 exports.observeEmailOtp = (stage) => (req, res, next) => {
   // Untrusted correlation hint only; reqId remains the server-owned request identity.
-  const flow = req.body?.flow;
-  const hasFlow = typeof flow === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(flow);
-  const trace = { reqId: req.reqId, stage, ...(hasFlow ? { flow } : {}) };
+  const start = performance.now();
+  const flow = loginFlow(req.body?.flow);
+  const trace = { reqId: req.reqId, stage, ...(flow && { flow }) };
   res.locals.emailOtpTrace = trace;
-  if (hasFlow) {
+  if (flow) {
     logger.info('email_otp_received', trace);
     res.once('close', () => {
       if (!res.writableFinished) logger.info('email_otp_disconnected', trace);
@@ -70,7 +72,7 @@ exports.observeEmailOtp = (stage) => (req, res, next) => {
     const status = res.statusCode;
     const reason = res.locals.emailOtpReason ?? (status === 429 ? 'request_throttled' : 'unexpected_failure');
     const level = status >= 500 ? 'error' : 'info';
-    logger[level]('email_otp_result', { ...trace, status, reason });
+    logger[level]('email_otp_result', { ...trace, status, reason, elapsedMs: Math.round(performance.now() - start) });
   });
   next();
 };

@@ -25,6 +25,8 @@ const {
   Web3AuthIdentityError,
 } = require('../services/web3authIdentity');
 
+const { measureAccountPhase } = require('../middlewares/loginTiming');
+
 const logger = createLogger('web3AuthController');
 
 const WALLET_RE = /^0x[a-fA-F0-9]{40}$/;
@@ -278,13 +280,13 @@ async function verifiedLogin(req, res, { mode, referralCode, campaignSlug, invit
     });
   }
 
-  const { kind, payload } = await verifyIdToken(idToken);
+  const { kind, payload } = await measureAccountPhase(res, 'tokenVerifyMs', () => verifyIdToken(idToken));
   const identity = extractIdentity(payload, { kind });
   const boundAddress = assertWalletBound(identity, walletAddress);
   const derivedXid = xidFromIdentity(identity);
 
   let referrerId = null;
-  const { user: resolved, action } = await resolveUser(identity, {
+  const { user: resolved, action } = await measureAccountPhase(res, 'accountResolveMs', () => resolveUser(identity, {
     walletAddress: boundAddress,
     prepareCreate: async () => {
       // New registration: an unusable campaign still refuses it, as before.
@@ -311,7 +313,7 @@ async function verifiedLogin(req, res, { mode, referralCode, campaignSlug, invit
         });
       }
     },
-  });
+  }));
 
   if (action === 'created') {
     if (referrerId) await settleReferral(resolved.id, referrerId, campaignSlug, referralCode);

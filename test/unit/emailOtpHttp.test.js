@@ -51,9 +51,11 @@ function expectEvent(response, stage, reason) {
   const reqId = response.headers['x-request-id'];
   assert.match(reqId, /^[0-9a-f-]{36}$/);
   assert.notEqual(reqId, callerId);
-  assert.deepEqual(events.filter((event) => event.message === 'email_otp_result' && event.data.reqId === reqId), [
-    { message: 'email_otp_result', data: { reqId, stage, status: response.status, reason } },
-  ]);
+  const results = events.filter(event => event.message === 'email_otp_result' && event.data.reqId === reqId);
+  assert.equal(results.length, 1);
+  const { elapsedMs, ...outcome } = results[0].data;
+  assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+  assert.deepEqual(outcome, { reqId, stage, status: response.status, reason });
 }
 
 const record = { id: 'synthetic-id', email: knownEmail, web3authVerifier: 'google' };
@@ -185,7 +187,9 @@ it('links one browser flow to its server request and lookup/SMTP result without 
   const reqId = response.headers['x-request-id'];
   const linked = events.filter(event => event.data.reqId === reqId);
   assert.deepEqual(linked.find(event => event.message === 'email_otp_received').data, { flow, reqId, stage: 'send' });
-  assert.deepEqual(linked.find(event => event.message === 'email_otp_result').data,
+  const { elapsedMs, ...result } = linked.find(event => event.message === 'email_otp_result').data;
+  assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+  assert.deepEqual(result,
     { flow, reqId, stage: 'send', status: 503, reason: 'smtp_authentication_failed' });
   const latency = linked.find(event => event.message === 'email_otp_send_latency').data;
   assert.equal(typeof latency.smtpAttemptMs, 'number');

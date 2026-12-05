@@ -15,6 +15,7 @@ import time
 
 
 WINDOW = 30 * 60_000
+FOUR_HOURS = 4 * 60 * 60_000
 WAIT = 20 * 60_000
 MAX_FLOWS = 20_000
 MAX_EVENTS = 50_000
@@ -41,6 +42,7 @@ LOGIN = (
 )
 WEB_RETURN = (
     ('provider_start', 'provider_return_navigation'),
+    ('provider_return_navigation', 'provider_return_sdk_start'),
     ('provider_return_sdk_start', 'provider_return_sdk_ready'),
     ('provider_return_sdk_ready', 'provider_return_connector_ready'),
     ('provider_return_sdk_ready', 'provider_return_connector_timeout'),
@@ -96,7 +98,9 @@ def dist(values, missing, invalid):
 
 
 class Journeys:
-    def __init__(self, releases):
+    def __init__(self, releases, history=WINDOW):
+        self.history = history
+        self.last_event = None
         self.flows = {}
         self.releases = releases
         self.first_log = None
@@ -110,7 +114,7 @@ class Journeys:
             received = parse_date(stamp.decode('ascii'))
         except (ValueError, OverflowError, OSError):
             return
-        if received < as_of - WINDOW or received > as_of + 2_000:
+        if received < as_of - self.history or received > as_of + 2_000:
             return
         if self.first_log is None or received < self.first_log:
             self.first_log = received
@@ -151,6 +155,7 @@ class Journeys:
                 ('release' not in e or isinstance(e['release'], str) and RELEASE_LABEL.fullmatch(e['release']))):
             self.invalid_rows += 1
             return
+        self.last_event = max(self.last_event or received, received)
         flow = e['flow']
         stage = e['stage']
         if stage not in self.flows.get(flow, {}) and (self.event_slots >= MAX_EVENTS or
@@ -177,9 +182,9 @@ class Journeys:
                 self.event_slots -= len(events)
                 del self.flows[flow]
 
-    def reduce(self, now, previous_at=None):
-        since = now - WINDOW
-        self.prune(since)
+    def reduce(self, now, previous_at=None, window=WINDOW, attempts_only=False):
+        since = now - window
+        self.prune(now - self.history)
         groups = defaultdict(lambda: {'started': 0, 'outcomes': Counter(), 'spans': defaultdict(
             lambda: {'values': [], 'missing': 0, 'invalid': 0}), 'coldOnly': 0})
         fresh = 0
@@ -193,6 +198,8 @@ class Journeys:
             elif 'login_action' in events or 'login_start' in events:
                 kind, started, spans = 'login', 'login_action' if 'login_action' in events else 'login_start', LOGIN
             else:
+                continue
+            if attempts_only and started != 'login_action':
                 continue
             start, received, ambiguous = events[started]
             if not since <= received <= now:
@@ -263,6 +270,9 @@ class Journeys:
                          'outcomes': {state: g['outcomes'][state] for state in OUTCOMES},
                          'spans': {span: dist(x['values'], x['missing'], x['invalid'])
                                    for span, x in sorted(g['spans'].items())}})
+            if attempts_only:
+                durations = g['spans']['login_action→wallet_ready']['values']
+                rows[-1]['over30s'] = sum(value > 30_000 for value in durations)
         return rows, fresh
 
 
@@ -286,7 +296,7 @@ class Lines:
             self.discarding = True
 
 
-def publish(path, result):
+def publish(path, result, journal=True):
     payload = json.dumps(result, separators=(',', ':'), allow_nan=False)
     with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', prefix='.latest-',
                                      dir=path.parent, delete=False) as fp:
@@ -303,6 +313,8 @@ def publish(path, result):
                 os.close(directory)
         finally:
             temp.unlink(missing_ok=True)
+    if not journal:
+        return
     for row in result['rows']:
         print(json.dumps({'event': 'ddc_wallet_journey_cohort', 'asOf': result['asOf'], **row},
                          separators=(',', ':')), flush=True)
@@ -329,14 +341,14 @@ def source_info(container):
     return info[0], parse_date(info[1])
 
 
-def monitor(container, report, threshold, timeout, poll, releases):
+def monitor(container, report, threshold, timeout, poll, releases, four_hour_report=None):
     source, created_at = source_info(container)
     previous = json.loads(report.read_text()) if report.exists() else None
     previous_at = parse_date(previous['asOf']) if previous else None
     previous_source = previous['source']['containerId'] if previous else None
-    state = Journeys(releases)
+    state = Journeys(releases, FOUR_HOURS if four_hour_report else WINDOW)
     cut = clock()
-    requested = cut - WINDOW
+    requested = cut - state.history
     args = ['docker', 'logs', '--timestamps']
     # Bound history to the rolling window. Read once on attach; the second
     # command follows live from the same boundary. Inclusive replay is harmless.
@@ -352,7 +364,7 @@ def monitor(container, report, threshold, timeout, poll, releases):
                     if not chunk:
                         break
                     for line in lines.feed(chunk):
-                        state.evidence(line, clock())
+                        state.evidence(line, cut)
                 else:
                     raise RuntimeError('collector_history_read_timed_out')
             if process.wait(5):
@@ -390,7 +402,7 @@ def monitor(container, report, threshold, timeout, poll, releases):
                         continue
                     if source_info(container)[0] != source:
                         raise RuntimeError('collector_replaced')
-                    publish(report, {'schemaVersion': 1, 'asOf': date(now), 'windowStart': date(now - WINDOW),
+                    snapshot = {'schemaVersion': 1, 'asOf': date(now), 'windowStart': date(now - WINDOW),
                                      'trigger': due, 'settledSincePrevious': fresh if not changed else None,
                                      'source': {'containerId': source, 'createdAt': date(created_at),
                                                 'changedSincePrevious': changed,
@@ -399,7 +411,14 @@ def monitor(container, report, threshold, timeout, poll, releases):
                                                 'retentionCoverage': 'unverified'},
                                      'input': {'invalidEventsOrRowsSinceAttach': state.invalid_rows,
                                                'droppedAtCapacitySinceAttach': state.dropped},
-                                     'rows': rows, 'planetAssetReady': 'not_observed'})
+                                     'rows': rows, 'planetAssetReady': 'not_observed'}
+                    publish(report, snapshot)
+                    if four_hour_report:
+                        attempts, _ = state.reduce(now, window=FOUR_HOURS, attempts_only=True)
+                        extended = {**snapshot, 'windowStart': date(now - FOUR_HOURS),
+                                    'rows': attempts, 'lastEventAt': date(state.last_event) if state.last_event else None}
+                        del extended['settledSincePrevious'], extended['planetAssetReady']
+                        publish(four_hour_report, extended, journal=False)
                     previous_at, previous_source = now, source
         finally:
             stop(process)
@@ -409,10 +428,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--container', default='ddc-journey-collector-v85')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--four-hour-output', type=Path)
     parser.add_argument('--threshold', type=int, default=20)
     parser.add_argument('--timeout-seconds', type=int, default=300)
     parser.add_argument('--poll-seconds', type=int, default=15)
     args = parser.parse_args()
+    if args.four_hour_output and args.four_hour_output.resolve() == args.output.resolve():
+        parser.error('choose distinct report files')
     releases = set(os.getenv('DDC_JOURNEY_RELEASES', '').split())
     if (not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]*', args.container) or
             min(args.threshold, args.timeout_seconds, args.poll_seconds) < 1 or
@@ -420,7 +442,7 @@ def main():
             len(releases) > 32 or any(not RELEASE.fullmatch(s) for s in releases)):
         parser.error('invalid monitor settings')
     try:
-        monitor(args.container, args.output, args.threshold, args.timeout_seconds, args.poll_seconds, releases)
+        monitor(args.container, args.output, args.threshold, args.timeout_seconds, args.poll_seconds, releases, args.four_hour_output)
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, RuntimeError):
         # A subprocess error can carry its raw output. Do not write it to the
         # report or journal. An unsuccessful service exit is itself monitored.

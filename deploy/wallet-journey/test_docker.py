@@ -50,6 +50,7 @@ def main():
                 with stream.open('a') as log:
                     return subprocess.Popen([sys.executable, str(Path(__file__).with_name('summarize.py')),
                                              '--container', name, '--output', str(path),
+                                             '--four-hour-output', str(path.with_name('login-4h.json')),
                                              '--threshold', '2', '--timeout-seconds', '4', '--poll-seconds', '1'],
                                             stdout=log, stderr=log, start_new_session=True)
 
@@ -70,6 +71,8 @@ def main():
             batch = next_report(path, initial, 'count')
             assert batch['settledSincePrevious'] == 2 and batch['rows'][0]['outcomes']['success'] == 2
             assert batch['rows'][0]['spans']['login_action→wallet_ready']['p95Ms'] == 100
+            extended = next_report(path.with_name('login-4h.json'), initial, 'count')
+            assert extended['rows'][0]['started'] == 2 and extended['rows'][0]['over30s'] == 0
             stop_monitor(monitor)
             monitor = run_monitor()
             timer = next_report(path, batch, 'interval')

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Wallet four-hour login metrics and report freshness
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/ddc/wallet-journey/check_login.py /var/lib/ddc-wallet-journey-monitor/login-4h.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes

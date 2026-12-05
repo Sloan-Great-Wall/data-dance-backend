@@ -7,7 +7,7 @@ Requires=docker.service
 Type=simple
 Environment=DOCKER_HOST=unix:///var/run/docker.sock
 EnvironmentFile=-/etc/default/ddc-wallet-journey-monitor
-ExecStart=/usr/bin/python3 -I /opt/ddc/wallet-journey/summarize.py --output /var/lib/ddc-wallet-journey-monitor/latest.json
+ExecStart=/usr/bin/python3 -I /opt/ddc/wallet-journey/summarize.py --output /var/lib/ddc-wallet-journey-monitor/latest.json --four-hour-output /var/lib/ddc-wallet-journey-monitor/login-4h.json
 StateDirectory=ddc-wallet-journey-monitor
 StateDirectoryMode=0700
 UMask=0077

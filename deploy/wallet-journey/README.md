@@ -11,7 +11,7 @@ application reload, DB access, or change to collector retention. The one-off
 - The latest report is a rolling 30-minute snapshot, **not** a batch to be
   added to preceding snapshots. A flow belongs to the window by the Docker
   receipt time of its initiating event. At startup the monitor replays the
-  available 30 minutes once, then tails that container's live stream. The
+  configured history once, then tails that container's live stream. The
   20-new-settled-flow trigger is evaluated every 15 seconds and otherwise a
   report is written at five minutes, even with zero samples. On collector
   replacement the new snapshot marks the changed source. No data is silently
@@ -52,10 +52,49 @@ application reload, DB access, or change to collector retention. The one-off
   disk. Deleted/rotated intervals and receipt time of replays lost to
   retention cannot be reconstructed from the aggregate.
 
+## Four-hour login report and health check
+
+The shipped unit reads up to four hours from the same collector. It maintains the
+existing 30-minute report and also writes a private `login-4h.json` beside it.
+Each four-hour cohort contains attempts with a recorded login action, outcome
+counts, paired duration percentiles, and the number of completed action-to-ready
+pairs strictly above 30 seconds. `lastEventAt` is the latest receipt of valid
+journey input. Always inspect source creation, retention coverage and capacity
+drops. Recent reports can still contain incomplete source history.
+
+For Web3Auth account requests Wallet should pass its existing anonymous UUIDv4
+as the optional JSON body field `flow`, as on OTP send/verify. Each request
+gets a fresh server-owned `X-Request-Id`. In private logs match the client flow
+to `wallet_account_received`, then use its request ID to find
+`wallet_account_result`. Retries get distinct IDs. A disconnect and HTTP status
+are disjoint outcomes. On the verified path, token verification and account
+resolution have separate timings. Account resolution can include user creation
+and referrals. For email use `email_otp_result` and `email_otp_send_latency`;
+SMTP acceptance measures the relay, not inbox delivery. Provider start to return
+navigation includes user interaction. It cannot isolate time after account selection.
+Check a real action, return and interactive-home observation before interpreting a
+missing end as user abandonment.
+
+Install `check_login.py` beside `summarize.py` and install the accompanying
+`ddc-wallet-login-health.service` and `.timer` with the monitor unit. Reload
+systemd, restart the updated monitor, verify both private snapshots, then enable
+the timer. Route failed health checks through the host's existing alert receiver
+and confirm it receives a test failure and recovery. The checker returns 1 on an
+unavailable/stale report (>6 minutes), lost events at capacity, or a cohort
+breach. Initial thresholds are 20 settled attempts, success below 90%, or 20
+measured completions with P95 above 30 seconds. Success uses completed Wallet
+logins, failures, timeouts and incomplete attempts in the denominator. Pending,
+cancelled, redirect-only and invalid outcomes remain separately visible.
+Calibrate against known-good reports from the same platform and channel. A
+service override can set `--minimum`, `--success-floor`, `--p95-ms`, and
+`--expected-gap-minutes` when independent traffic evidence supports a maximum
+gap. A fresh but empty report alone cannot distinguish a quiet period from a
+client that stopped reporting. Disable the health timer when rolling back.
+
 ## Local verification
 
 ```sh
-python3 deploy/wallet-journey/test_summarize.py
+python3 -m unittest discover -s deploy/wallet-journey
 python3 deploy/wallet-journey/test_docker.py
 ```
 
