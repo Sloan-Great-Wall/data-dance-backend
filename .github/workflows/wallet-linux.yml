@@ -1,0 +1,49 @@
+name: Wallet Linux checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'fix/monitor-provider-return-cohorts-20261205']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Test backend and login reports
+        run: |
+          git config --global url.https://github.com/.insteadOf ssh://git@github.com/
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/prisma generate
+          npm test
+          python3 -m unittest discover -s deploy/wallet-journey
+      - name: Test Docker collector recovery
+        run: |
+          docker pull node:22-alpine
+          python3 deploy/wallet-journey/test_docker.py
+      - name: Build the monitor and rehearse upgrade and rollback
+        run: |
+          mkdir -p dist
+          deploy/wallet-journey/package.sh HEAD dist/monitor.deb
+          deploy/wallet-journey/package.sh f995862c2ea045b0677b1a950082f31609e0ea08 "$RUNNER_TEMP/baseline.deb"
+          sudo deploy/wallet-journey/rehearse.sh "$RUNNER_TEMP/baseline.deb" dist/monitor.deb
+          cd dist
+          sha256sum monitor.deb > SHA256SUMS
+          git rev-parse HEAD > REVISION
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wallet-monitor-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
