@@ -105,6 +105,50 @@ class Tests(unittest.TestCase):
         self.assertEqual(sum(r['outcomes']['invalid'] for r in rows), 3)
         self.assertEqual(sum(r['outcomes']['success'] for r in rows), 0)
 
+    def test_web_returns_across_batches_do_not_duplicate_or_end_a_login(self):
+        state = Journeys({RELEASE})
+        def sample(stage, delay, n=1):
+            return event(n, stage, T + delay, channel='google', release=RELEASE[:12])
+
+        timeout = sample('provider_return_connector_timeout', 15500)
+        ready = sample('provider_return_connector_ready', 19500)
+        rows = [
+            {'message': 'wallet_journey_timing', 'event': 'wallet_provider_return_timing',
+             'providerReturns': [timeout, ready, sample('provider_return_connector_ready', 500, 2)]},
+            {'event': 'wallet_journey_timing',
+             'events': [sample('login_action', 0), sample('provider_start', 100)],
+             'providerReturns': [sample('provider_return_navigation', 250),
+                                 sample('provider_return_sdk_ready', 500)]},
+            {'event': 'wallet_provider_return_timing', 'providerReturns': [timeout, ready]},
+            {'event': 'wallet_journey_timing', 'events': [sample('wallet_ready', 20000)]},
+        ]
+        for row in rows:
+            state.evidence((date(T+20000) + ' ' + json.dumps(row)).encode(), T+20000)
+        cohort, = state.reduce(T+20000)[0]
+        self.assertEqual((cohort['started'], cohort['outcomes']['success']), (1, 1))
+        for span, duration in [('provider_start→provider_return_navigation', 150),
+                               ('provider_return_sdk_ready→provider_return_connector_ready', 19000),
+                               ('provider_return_connector_timeout→provider_return_connector_ready', 4000)]:
+            self.assertEqual(cohort['spans'][span]['samples'], 1)
+            self.assertEqual(cohort['spans'][span]['p50Ms'], duration)
+
+    def test_side_events_cannot_relabel_or_complete_the_main_journey(self):
+        for override in [dict(channel='email_otp'), dict(release=UNKNOWN_RELEASE), dict(platform='ios')]:
+            state = Journeys({RELEASE, UNKNOWN_RELEASE})
+            ingest(state, event(1, 'login_action', channel='google', release=RELEASE),
+                   event(1, 'provider_start', channel='google', release=RELEASE))
+            row = {'event': 'wallet_provider_return_timing', 'providerReturns': [
+                event(1, 'provider_return_navigation', T+1, visibility='hidden',
+                      **(dict(channel='google', release=RELEASE) | override)),
+                event(1, 'wallet_ready', T+1),
+            ]}
+            state.evidence((date(T+1) + ' ' + json.dumps(row)).encode(), T+1)
+            cohort, = state.reduce(T+1)[0]
+            self.assertEqual((cohort['channel'], cohort['release'], cohort['visibility']),
+                             ('google', RELEASE, 'unknown'))
+            self.assertEqual(cohort['outcomes']['pending'], 1)
+            self.assertEqual(cohort['spans']['provider_start→provider_return_navigation']['samples'], 0)
+
     def test_chunking_and_bounded_oversized_line(self):
         lines = Lines()
         self.assertEqual(list(lines.feed(b'par')), [])

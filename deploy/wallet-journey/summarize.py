@@ -39,6 +39,17 @@ LOGIN = (
     ('login_action', 'login_redirect_done'), ('login_action', 'login_failed'),
     ('login_action', 'login_cancelled'), ('login_action', 'login_timeout'),
 )
+WEB_RETURN = (
+    ('provider_start', 'provider_return_navigation'),
+    ('provider_return_sdk_start', 'provider_return_sdk_ready'),
+    ('provider_return_sdk_ready', 'provider_return_connector_ready'),
+    ('provider_return_sdk_ready', 'provider_return_connector_timeout'),
+    ('provider_return_sdk_ready', 'provider_return_connector_failed'),
+    ('provider_return_connector_timeout', 'provider_return_connector_ready'),
+    ('provider_return_connector_timeout', 'provider_return_auth_ready'),
+    ('provider_return_navigation', 'wallet_ready'),
+)
+RETURN_STAGES = {stage for pair in WEB_RETURN for stage in pair if stage.startswith('provider_return_')}
 PLANET = (
     ('open_tap', 'popup_reserved'), ('open_tap', 'ticket_ready'),
     ('ticket_ready', 'launch_requested'), ('launch_requested', 'handoff_navigation'),
@@ -103,14 +114,19 @@ class Journeys:
             return
         if self.first_log is None or received < self.first_log:
             self.first_log = received
-        if b'wallet_journey_timing' not in raw:
+        if b'wallet_journey_timing' not in raw and b'wallet_provider_return_timing' not in raw:
             return
         try:
             row = json.loads(raw)
-            if not isinstance(row, dict) or row.get('event', row.get('message')) != 'wallet_journey_timing':
+            if not isinstance(row, dict):
                 return
-            events = row.get('events')
-            if not isinstance(events, list) or not 1 <= len(events) <= 12:
+            kind = row.get('event', row.get('message'))
+            if kind not in ('wallet_journey_timing', 'wallet_provider_return_timing'):
+                return
+            events = row.get('events') if kind == 'wallet_journey_timing' else []
+            returns = row.get('providerReturns', [])
+            if (not isinstance(events, list) or not isinstance(returns, list)
+                    or not 1 <= len(events) + len(returns) <= 12):
                 raise ValueError
         except (ValueError, RecursionError):
             self.invalid_rows += 1
@@ -118,10 +134,16 @@ class Journeys:
         for event in events:
             self.event(event, received)
 
-    def event(self, e, received):
+        for event in returns:
+            # Only the Web diagnostics used in a duration may enter a side batch.
+            if (isinstance(event, dict) and event.get('platform') == 'web'
+                    and isinstance(event.get('stage'), str) and event['stage'] in RETURN_STAGES):
+                self.event(event, received, RETURN_STAGES)
+
+    def event(self, e, received, allowed_stages=STAGES):
         if not (isinstance(e, dict) and REQUIRED <= e.keys() <= REQUIRED | OPTIONAL and
                 isinstance(e['flow'], str) and FLOW.fullmatch(e['flow']) and
-                isinstance(e['stage'], str) and e['stage'] in STAGES and
+                isinstance(e['stage'], str) and e['stage'] in allowed_stages and
                 isinstance(e['platform'], str) and e['platform'] in PLATFORMS and
                 type(e['at']) is int and received - WAIT <= e['at'] <= received + 120_000 and
                 all(isinstance(e[k], str) and e[k] in allowed for k, allowed in
@@ -178,14 +200,17 @@ class Journeys:
             at, platform, channel, visibility, release = start
             # Use the initiating platform even when Android/iOS opens a Web handoff.
             # The first concrete channel on that platform may arrive after login_start.
-            related = [x for x, _, duplicate in events.values() if x[1] == platform and not duplicate]
+            # Return diagnostics cannot set the identity or visibility of the main journey.
+            main = [x for stage, (x, _, duplicate) in events.items()
+                    if stage not in RETURN_STAGES and not duplicate]
+            related = [x for x in main if x[1] == platform]
             known_channels = {x[2] for x in related} - {'unknown'}
             known_releases = {x[4] for x in related} - {'unknown'}
             channel = next(iter(known_channels)) if len(known_channels) == 1 else 'unknown'
             release = next(iter(known_releases)) if len(known_releases) == 1 else 'unknown'
             # Default to unknown if no lifecycle observation was made. Treat an
             # observed background even after a visible start as its own cohort.
-            visibilities = {x[3] for x, _, duplicate in events.values() if not duplicate}
+            visibilities = {x[3] for x in main}
             visibility = ('hidden' if 'hidden' in visibilities or 'login_backgrounded' in events else
                           'visible' if 'visible' in visibilities else 'unknown')
             g = groups[kind, platform, channel, release, visibility]
@@ -210,6 +235,8 @@ class Journeys:
                 fresh += 1
             if outcome == 'invalid':
                 continue
+            if kind == 'login' and platform == 'web' and release in self.releases and channel != 'unknown':
+                spans += WEB_RETURN
             for a, b in spans:
                 if a not in events:
                     continue
@@ -219,6 +246,11 @@ class Journeys:
                     continue
                 left, _, left_uncertain = events[a]
                 right, _, right_uncertain = events[b]
+                if (a, b) in WEB_RETURN and (left[0] < at or any(
+                        (point[1], point[2], point[4]) != (platform, channel, release)
+                        for point in (left, right))):
+                    metric['invalid'] += 1
+                    continue
                 if (left_uncertain or right_uncertain or not 0 <= right[0] - left[0] <= WAIT
                         or (terminal_at is not None and right[0] > terminal_at)):
                     metric['invalid'] += 1

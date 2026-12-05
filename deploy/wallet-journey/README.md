@@ -1,6 +1,6 @@
 # Wallet journey operations monitor
 
-This reads only the existing `wallet_journey_timing` records in the independent
+This reads the existing `wallet_journey_timing` and `wallet_provider_return_timing` records in the independent
 `ddc-journey-collector-v85` container's Docker logs. It uses the host's existing
 Python 3.9+ and local Docker CLI with no packages, new container, network service,
 application reload, DB access, or change to collector retention. The one-off
@@ -39,6 +39,10 @@ application reload, DB access, or change to collector retention. The one-off
   use nearest rank on observed client-ms pairs, never on missing stages.
   Empty sample sets report null. The segment counts include only observable
   pairs and can differ from the outcome counts.
+- For Web logins, the monitor pairs return diagnostics from standalone or mixed
+  batches with the initiating flow. Paired return spans require matching platform,
+  channel and registered release. Connector timeout is a timing boundary and a
+  later connector-ready event can still be followed by a successful login.
 - This is observed telemetry, not a census. Read the source bounds, input
   counters and report freshness before comparing groups. Docker rotation
   may shorten replay, and the first log after the requested boundary could
