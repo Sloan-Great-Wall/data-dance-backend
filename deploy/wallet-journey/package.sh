@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Build a deterministic monitor package from committed, allow-listed files.
 set -euo pipefail
+umask 022
 revision=$(git rev-parse --verify "${1:?Git revision required}^{commit}")
 output=${2:?output .deb required}
-export SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$revision")
+SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$revision")
+export SOURCE_DATE_EPOCH
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 app="$root/opt/ddc/wallet-journey"
@@ -30,4 +32,5 @@ Maintainer: DataDanceChain
 Description: Wallet login aggregate reports and host health checks
 CONTROL
 chmod 0644 "$app/REVISION" "$root/DEBIAN/control"
+(cd "$root" && find opt etc -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 dpkg-deb --root-owner-group -Zxz --build "$root" "$output"

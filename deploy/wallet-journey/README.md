@@ -150,3 +150,42 @@ followed by removing only the installed candidate unit and its monitor files
 (or restoring their prior verified versions), then `systemctl daemon-reload`.
 No collector, API process, route, or log driver should restart. Preserve
 aggregate receipts if needed for the change record.
+
+## Linux delivery
+
+`Wallet Linux checks` runs the backend suite, report tests and Docker recovery
+test on a disposable GitHub runner. It packages only the two monitor scripts,
+three units and a Git revision. The runner installs a baseline, exercises the
+candidate with systemd and restores the baseline before publishing the package,
+revision and SHA-256 checksum. The package covers the collector host only.
+Release the API request-timing code through the existing API release process.
+
+For production use a private delivery repository. Install
+`private-delivery.yml` as `.github/workflows/wallet-monitor-production.yml`
+there. Protect main in both repositories. Require a reviewer and main-only
+deployments in its `wallet-monitor-production` environment. Restrict the
+dedicated runner group of that name to the private deployment repository and
+that workflow on main. Keep untrusted PR jobs on disposable hosted runners.
+
+Enroll the collector once. Verify the running monitor and preserve its exact
+known-good files and unit overrides. Adopt the matching package only after
+comparing those files. Keep its trusted monitor.deb, REVISION and SHA256SUMS in
+a root-owned `/var/lib/ddc-wallet-monitor-releases/<full-sha>/` directory
+(mode 0700 on the store). Install reviewed copies of activate.sh and promote.sh
+under root-owned /usr/local/libexec/ddc-wallet. Give the publisher read access
+to upstream CI artifacts through gh. Restrict the runner's sudo grant to the
+root-owned publisher and keep credentials out of runner workspaces. If the
+installed monitor differs from its source revision, reconcile it before adoption.
+
+Dispatch **promote** with the successful upstream main push run ID. The
+publisher checks the workflow path, protected branch tip, revision, package and
+checksum, then checks for a new private report from the expected collector. On
+failure it attempts to restore the installed package. Dispatch **rollback** to
+restore the prior version from the host cache. A host interruption during an
+install requires checking dpkg state and the cached revision before retrying.
+
+For agent queries, grant a separate read-only identity access to the aggregate
+login-4h.json via a fixed host command (for example, a restricted SSH key with
+a forced command invoking only a root-owned copy of `read_login_report.py` through `sudo -n`). Permit reading only
+that report. Keep the full JSON in the private operations channel. The public
+repository's Actions logs and artifacts contain only synthetic rehearsal data.

@@ -1,0 +1,39 @@
+# Install as .github/workflows/wallet-monitor-production.yml in the private delivery repo.
+name: Wallet monitor production
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [promote, rollback]
+        required: true
+      run_id:
+        description: Successful upstream main push run ID (promotion only)
+        type: string
+        required: false
+permissions: {}
+concurrency:
+  group: wallet-monitor-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository_owner == 'DataDanceChain' && github.event.repository.private && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: wallet-monitor-production
+    runs-on:
+      group: wallet-monitor-production
+      labels: linux
+    timeout-minutes: 20
+    steps:
+      - name: Activate approved release
+        env:
+          OPERATION: ${{ inputs.operation }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          case "$OPERATION" in
+            promote)
+              [[ $RUN_ID =~ ^[1-9][0-9]{0,19}$ ]]
+              sudo -n /usr/local/libexec/ddc-wallet/promote.sh promote "$RUN_ID" ;;
+            rollback)
+              sudo -n /usr/local/libexec/ddc-wallet/promote.sh rollback ;;
+            *) exit 2 ;;
+          esac

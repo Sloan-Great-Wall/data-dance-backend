@@ -26,7 +26,8 @@ installed=$(dpkg-query -W -f='${Status} ${Version}' "$pkg")
 previous_version=$(dpkg-deb -f "$previous" Version)
 [[ $installed == "install ok installed $previous_version" ]]
 [[ $(cat "$app/REVISION") == "${previous_version##*+git}" ]]
-[[ -z $(dpkg --verify "$pkg") ]]
+package_drift=$(dpkg --verify "$pkg")
+[[ -z $package_drift ]]
 source_id=$(docker inspect --format '{{if .State.Running}}{{.Id}}{{end}}' "$collector")
 [[ $source_id =~ ^[a-f0-9]{64}$ ]]
 systemctl is-active --quiet "$pkg.service"
