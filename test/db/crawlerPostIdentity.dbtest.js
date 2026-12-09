@@ -52,7 +52,7 @@ const {
 
 const RUN = `cp${crypto.randomBytes(3).toString('hex')}`;
 const id = (name) => `${RUN}-${name}`;
-const USERS = ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'gail'];
+const USERS = ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'gail', 'quota', 'race'];
 const TWEET = '18450000000000' + String(Date.now()).slice(-5);
 
 async function user(name) {
@@ -85,6 +85,53 @@ describe('Connect upload identity (Postgres)', () => {
     await prisma.crawlerTask.deleteMany({ where: { userId: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
     await prisma.$disconnect();
+  });
+
+  it('resyncs a mixed batch at the last slot and rolls back a new row above the cap', async t => {
+    const previousKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'local-test-only';
+    t.after(() => {
+      if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousKey;
+    });
+    t.mock.method(require('axios'), 'post', async (_url, body) => {
+      const rows = JSON.parse(body.contents[0].parts[0].text.split('\n').at(-1));
+      const text = JSON.stringify({ accept: rows.map(r => r.id), reject: [] });
+      return { status: 200, data: { candidates: [{ content: { parts: [{ text }] } }] } };
+    });
+    const owner = id('quota');
+    const task = await prisma.crawlerTask.create({ data: { userId: owner, source: 'deliveroo', title: 'quota fixtures' } });
+    await prisma.crawlerData.createMany({ data: Array.from({ length: 998 }, (_, i) => ({
+      userId: owner, taskId: task.id, source: 'deliveroo', type: 'order', timestamp: new Date(),
+      metadata: {}, payload: {}, contentHash: id(`quota-seed-${i}`)
+    })) });
+    const order = n => ({
+      ...row('deliveroo', { orderId: `UK${RUN}${n}`, title: `Quota order ${n}` },
+        { sourceUrl: 'https://deliveroo.co.uk/orders' }), type: 'order'
+    });
+    const points = calculateDataPoints('deliveroo', 1);
+    await upload('quota', [order(1)]);
+    const last = await upload('quota', [order(1), order(2)]);
+    assert.deepEqual([last.uploadedCount, last.duplicatesCount, last.pointsEarned], [1, 1, points]);
+    assert.equal(last.sourceLimits.deliveroo.remainingDaily, 0);
+    const replay = await upload('quota', [order(1), order(2)]);
+    assert.deepEqual([replay.uploadedCount, replay.duplicatesCount, replay.pointsEarned], [0, 2, 0]);
+    await assert.rejects(upload('quota', [order(2), order(3)]), /Daily upload limit/);
+    assert.equal(await prisma.crawlerData.count({ where: { userId: owner } }), 1000);
+    assert.equal(await crawlerPoints('quota'), 2 * points);
+  });
+
+  it('never credits both competing uploads at the last shared social slot', async () => {
+    const post = n => row('x', {
+      href: `https://x.com/DataDance/status/${TWEET}${n}`, title: `Social quota case ${n}`
+    }, { sourceUrl: 'https://x.com/DataDance' });
+    await upload('race', Array.from({ length: 9 }, (_, i) => post(i)));
+    const outcomes = await Promise.allSettled([upload('race', [post(10)]), upload('race', [post(11)])]);
+    assert.equal(outcomes.filter(r => r.status === 'fulfilled').length, 1);
+    const failure = outcomes.find(r => r.status === 'rejected').reason;
+    assert.ok(failure.code === 'P2034' || /Daily upload limit/.test(failure.message));
+    assert.equal((await rowsOf('race')).length, 10);
+    assert.equal(await crawlerPoints('race'), 10);
   });
 
   it('a post on its author profile is stored, and a home-timeline copy is refused', async () => {

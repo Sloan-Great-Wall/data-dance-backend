@@ -1,17 +1,10 @@
 const crawlerService = require('../services/crawlerService');
 const prisma = require('../utils/prisma');
 const { createLogger } = require('../utils/logger');
-const { 
-  checkAmazonDataLimits, 
-  calculateAmazonDataPoints,
-  getAmazonDataRules,
-  checkDataLimits,
-  calculateDataPoints,
-  getDataRules
-} = require('../services/businessRulesService');
+const { getAmazonDataRules } = require('../services/businessRulesService');
 const logger = createLogger('crawlerController');
 const { hasActiveConsent, isCEndSubject } = require('../services/dataLicenceConsent');
-const { isSocialCrawlerSource, crawlerSourceUnavailableReason } = require('../constants/crawlerSources');
+const { crawlerSourceUnavailableReason } = require('../constants/crawlerSources');
 
 /**
  * GET /api/crawler-tasks
@@ -237,46 +230,6 @@ async function uploadData(req, res) {
       });
     }
 
-    const itemsBySource = validItems.reduce((acc, item) => {
-      if (!acc[item.source]) acc[item.source] = [];
-      acc[item.source].push(item);
-      return acc;
-    }, {});
-    
-    const sourceLimits = {};
-    
-    // Check limits for each source
-    for (const [source, items] of Object.entries(itemsBySource)) {
-      if (items.length > 0) {
-        // Social daily cap is applied to newly stored rows inside the upload
-        // transaction. Counting the raw batch here would reject a resync of
-        // posts that are already stored and earn nothing.
-        const limitCheck = await checkDataLimits(
-          userId,
-          source,
-          isSocialCrawlerSource(source) ? 0 : items.length,
-        );
-        
-        if (!limitCheck.allowed) {
-          return res.status(429).json({
-            status: 'error',
-            message: limitCheck.error,
-            data: {
-              source,
-              remainingDaily: limitCheck.remainingDaily,
-              remainingMonthly: limitCheck.remainingMonthly
-            }
-          });
-        }
-        
-        sourceLimits[source] = {
-          remainingDaily: limitCheck.remainingDaily,
-          remainingMonthly: limitCheck.remainingMonthly
-        };
-      }
-    }
-
-    // Upload all data at once - the service will handle source grouping internally
     const result = await crawlerService.uploadCrawlerData(validItems, userId);
 
     // Service detail indexes refer to the filtered batch. Restore request positions.
@@ -299,8 +252,15 @@ async function uploadData(req, res) {
     };
 
     // Add source limits info if data was uploaded
-    if (Object.keys(sourceLimits).length > 0) {
-      responseData.sourceLimits = sourceLimits;
+    if (result.sourceLimits) {
+      responseData.sourceLimits = result.sourceLimits;
+    }
+
+    if (rejectedDetails.length === dataItems.length && rejectedDetails.every(row => row.retryable)) {
+      return res.status(503).json({
+        status: 'error', code: 'quality_review_unavailable', message: 'Order review is temporarily unavailable.',
+        data: responseData
+      });
     }
 
     res.json({
@@ -314,6 +274,8 @@ async function uploadData(req, res) {
     if (error.statusCode) {
       return res.status(error.statusCode).json({
         status: 'error',
+        ...(error.code && { code: error.code }),
+        ...(error.data && { data: error.data }),
         message: error.message
       });
     }
@@ -321,6 +283,7 @@ async function uploadData(req, res) {
     if (error.message.includes('Daily upload limit') || error.message.includes('Monthly upload limit')) {
       return res.status(429).json({
         status: 'error',
+        code: 'upload_quota_exceeded',
         message: error.message
       });
     }

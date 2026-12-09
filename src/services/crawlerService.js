@@ -1,7 +1,7 @@
 const prisma = require('../utils/prisma');
 const { createLogger } = require('../utils/logger');
 const crypto = require('crypto');
-const { calculateAmazonDataPoints, calculateDataPoints, getDataRules } = require('./businessRulesService');
+const { calculateAmazonDataPoints, calculateDataPoints, checkDataLimits, getDataRules } = require('./businessRulesService');
 const { CRAWLER_MESSAGES } = require('../constants/messages');
 const {
   CORE_SOURCES,
@@ -422,6 +422,15 @@ function validateDataItem(item) {
   return { errors, warnings, quality };
 }
 
+async function readSourceLimits(db, userId, sources) {
+  const limits = {};
+  for (const source of sources) {
+    const { remainingDaily, remainingMonthly } = await checkDataLimits(userId, source, 0, db);
+    limits[source] = { remainingDaily, remainingMonthly };
+  }
+  return limits;
+}
+
 /**
  * Check user's daily and monthly upload limits
  */
@@ -533,13 +542,15 @@ async function uploadCrawlerData(data, userId) {
       preValidatedItems.push(item);
     }
 
+    const sources = [...new Set(preValidatedItems.map(item => item.source))];
     const review = await reviewAccountRecords(preValidatedItems);
     for (const row of review.rejected) {
       validationErrors.push({
         index: row.item.originalIndex,
-        reason: 'not_own_record',
-        reasonText: row.reason || CRAWLER_MESSAGES.OWN_RECORD_REQUIRED,
-        errors: [CRAWLER_MESSAGES.OWN_RECORD_REQUIRED],
+        reason: row.code,
+        retryable: row.code === 'quality_review_unavailable',
+        reasonText: row.reason,
+        errors: [row.reason],
         warnings: [],
       });
     }
@@ -548,6 +559,7 @@ async function uploadCrawlerData(data, userId) {
     
     if (preValidatedItems.length === 0) {
       return {
+        sourceLimits: await readSourceLimits(prisma, userId, sources),
         uploadedCount: 0,
         duplicatesCount: 0,
         duplicateDetails: validationErrors,
@@ -581,17 +593,8 @@ async function uploadCrawlerData(data, userId) {
         })
       ]);
 
-      const dailyLimit = 1000;
-      const monthlyLimit = 10000;
+      const sourceLimits = await readSourceLimits(tx, userId, sources);
 
-      if (dailyCount + preValidatedItems.length > dailyLimit) {
-        throw new Error(CRAWLER_MESSAGES.DAILY_LIMIT_EXCEEDED(dailyCount, dailyLimit, preValidatedItems.length));
-      }
-
-      if (monthlyCount + preValidatedItems.length > monthlyLimit) {
-        throw new Error(CRAWLER_MESSAGES.MONTHLY_LIMIT_EXCEEDED(monthlyCount, monthlyLimit, preValidatedItems.length));
-      }
-      
       // Check for duplicates inside transaction
       const validItems = [];
       const duplicates = [];
@@ -688,6 +691,7 @@ async function uploadCrawlerData(data, userId) {
       
       if (validItems.length === 0) {
         return {
+          sourceLimits,
           uploadedCount: 0,
           duplicatesCount: duplicates.length,
           duplicateDetails: duplicates.concat(validationErrors || []),
@@ -759,6 +763,7 @@ async function uploadCrawlerData(data, userId) {
 
       if (insertData.length === 0) {
         return {
+          sourceLimits,
           insertedCount: 0,
           validItems: [],
           duplicates,
@@ -793,6 +798,13 @@ async function uploadCrawlerData(data, userId) {
       }
       const actualInserted = inserted.length;
 
+      if (actualInserted && dailyCount + actualInserted > LIMITS.DAILY) {
+        throw new Error(CRAWLER_MESSAGES.DAILY_LIMIT_EXCEEDED(dailyCount, LIMITS.DAILY, actualInserted));
+      }
+      if (actualInserted && monthlyCount + actualInserted > LIMITS.MONTHLY) {
+        throw new Error(CRAWLER_MESSAGES.MONTHLY_LIMIT_EXCEEDED(monthlyCount, LIMITS.MONTHLY, actualInserted));
+      }
+
       // New social rows share one cap of 10 points a day. Duplicates insert nothing,
       // so a resync of posts already counted does not consume the cap again.
       const socialInserted = inserted.filter(({ item }) => isSocialCrawlerSource(item.source)).length;
@@ -822,6 +834,19 @@ async function uploadCrawlerData(data, userId) {
         insertedBySource[item.source] = (insertedBySource[item.source] || 0) + 1;
       }
       
+      for (const [source, count] of Object.entries(insertedBySource)) {
+        const remaining = sourceLimits[source];
+        if (count > remaining.remainingDaily || count > remaining.remainingMonthly) {
+          const rules = getDataRules(source);
+          const message = count > remaining.remainingDaily
+            ? CRAWLER_MESSAGES.DAILY_LIMIT_EXCEEDED(rules.dailyLimit - remaining.remainingDaily, rules.dailyLimit, count)
+            : CRAWLER_MESSAGES.MONTHLY_LIMIT_EXCEEDED(rules.monthlyLimit - remaining.remainingMonthly, rules.monthlyLimit, count);
+          throw Object.assign(new Error(message), { statusCode: 429, code: 'upload_quota_exceeded', data: { source, ...remaining } });
+        }
+        remaining.remainingDaily -= count;
+        remaining.remainingMonthly -= count;
+      }
+
       // Update recordCount per task (so each task's doneCount / 分数归集 is correct)
       for (const [taskDbId, count] of Object.entries(insertedByTaskDbId)) {
         await tx.crawlerTask.update({
@@ -924,6 +949,7 @@ async function uploadCrawlerData(data, userId) {
       }
 
       return { 
+        sourceLimits,
         insertedCount: actualInserted,
         validItems,
         duplicates,
@@ -951,6 +977,7 @@ async function uploadCrawlerData(data, userId) {
     }
 
     return {
+      sourceLimits: result.sourceLimits,
       uploadedCount: result.insertedCount,
       duplicatesCount: result.duplicates.length,
       duplicateDetails: result.duplicates.concat(result.validationErrors),

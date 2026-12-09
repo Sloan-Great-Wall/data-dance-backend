@@ -98,7 +98,7 @@ function calculateDataPoints(source, validItemCount) {
  * @param {number} itemCount - 本次提交的数据条数
  * @returns {Promise<{allowed: boolean, error?: string, remainingDaily?: number, remainingMonthly?: number}>}
  */
-async function checkDataLimits(userId, source, itemCount) {
+async function checkDataLimits(userId, source, itemCount, db = prisma) {
   const sourceRules = rulesForSource(source);
   
   // 获取今日和本月的提交统计
@@ -107,7 +107,7 @@ async function checkDataLimits(userId, source, itemCount) {
   const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
   
   // 查询用户的数据提交记录
-  const dailyCount = await prisma.crawlerData.count({
+  const dailyCount = await db.crawlerData.count({
     where: {
       userId,
       source,
@@ -117,7 +117,7 @@ async function checkDataLimits(userId, source, itemCount) {
     }
   });
   
-  const monthlyCount = await prisma.crawlerData.count({
+  const monthlyCount = await db.crawlerData.count({
     where: {
       userId,
       source,

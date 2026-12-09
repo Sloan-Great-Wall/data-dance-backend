@@ -59,6 +59,20 @@ describe('own account records', () => {
     assert.equal(isOwnAccountRecord(item), false);
   });
 
+  it('accepts the configured regional order pages only for the matching source', () => {
+    const cases = [
+      ['shopee', 'shopee.sg/user/purchase/'], ['ebay', 'www.ebay.de/mye/myebay/purchase'],
+      ['zalando', 'www.zalando.fr/myaccount/orders/'], ['rakuten', 'www.rakuten.co.jp/myaccount/orders']
+    ];
+    for (const [source, route] of cases) {
+      const payload = { title: 'Test order', orderId: 'REF-123456' };
+      assert.equal(isOwnAccountRecord(row(source, payload, 'https://' + route)), true);
+      const host = route.split('/')[0];
+      assert.equal(isOwnAccountRecord(row(source, payload, `https://${host}/shop?next=/orders`)), false);
+      assert.equal(isOwnAccountRecord(row('adidas', payload, 'https://' + route)), false);
+    }
+  });
+
   it('keeps social posts on their own rule', () => {
     assert.equal(
       isOwnAccountRecord(row('instagram', { title: 'Sunset' }, 'https://www.instagram.com/maya/')),
@@ -81,6 +95,7 @@ describe('Gemini order review', () => {
     assert.equal(result.rejected.length, 1);
     assert.equal(result.rejected[0].item, other);
     assert.equal(result.rejected[0].reason, 'product listing');
+    assert.equal(result.rejected[0].code, 'not_own_record');
   });
 
   it('writes nothing when the quality check fails', async () => {
@@ -90,6 +105,7 @@ describe('Gemini order review', () => {
     });
     assert.equal(result.accepted.length, 0);
     assert.equal(result.rejected[0].reason, 'quality check unavailable');
+    assert.equal(result.rejected[0].code, 'quality_review_unavailable');
   });
 
   it('reviews Amazon orders and leaves social posts on their own rule', async () => {

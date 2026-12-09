@@ -80,3 +80,16 @@ test('unavailable Discord tasks remain visible while creation and uploads are de
   assert.deepEqual(uploaded.body.data.rejectedDetails.map(x => [x.index, x.reason]), [[0, 'source_unavailable']]);
   assert.match(uploaded.body.details[0], /Item 1/);
 });
+
+test('a batch blocked entirely on the reviewer returns a retryable HTTP response', async t => {
+  permitUpload(t);
+  t.mock.method(service, 'uploadCrawlerData', async () => ({
+    uploadedCount: 0, duplicatesCount: 0, pointsEarned: 0,
+    duplicateDetails: [{ index: 0, reason: 'quality_review_unavailable', retryable: true }]
+  }));
+  const res = response();
+  await uploadData({ user: { id: 'fixture' }, body: [order()] }, res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.body.code, 'quality_review_unavailable');
+  assert.equal(res.body.data.rejectedDetails[0].retryable, true);
+});

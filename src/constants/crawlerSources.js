@@ -40,6 +40,14 @@ const SHOP_SOURCE_DEFS = [
   { source: 'generic', title: 'Shop Orders', origin: '', path: '' },
 ];
 
+// Regional storefronts advertised by Wallet Connect. Keep these scoped to their source.
+const REGIONAL_SHOP_HOSTS = {
+  shopee: ['shopee.sg', 'shopee.tw', 'shopee.ph', 'shopee.vn', 'shopee.co.id', 'shopee.co.th', 'shopee.com.my', 'shopee.com.br'],
+  ebay: ['ebay.co.uk', 'ebay.de', 'ebay.fr', 'ebay.it', 'ebay.es', 'ebay.ca', 'ebay.com.au', 'ebay.ie'],
+  zalando: ['zalando.de', 'zalando.co.uk', 'zalando.fr'],
+  rakuten: ['rakuten.co.jp'],
+};
+
 const SOCIAL_SOURCE_DEFS = [
   { source: 'x', title: 'X Posts', origin: 'https://x.com', path: '/home' },
   { source: 'instagram', title: 'Instagram Posts', origin: 'https://www.instagram.com', path: '/' },
@@ -68,7 +76,7 @@ const LIFE_SOURCE_DEFS = [
   { source: 'doordash', title: 'DoorDash Orders', origin: 'https://www.doordash.com', path: '/orders' },
   { source: 'deliveroo', title: 'Deliveroo Orders', origin: 'https://deliveroo.co.uk', path: '/orders' },
   { source: 'foodpanda', title: 'foodpanda Orders', origin: 'https://www.foodpanda.com', path: '/orders' },
-  { source: 'eventbrite', title: 'Eventbrite Events', origin: 'https://www.eventbrite.com', path: '/u/me/' },
+  { source: 'eventbrite', title: 'Eventbrite Events', origin: 'https://www.eventbrite.com', path: '/myeventlist' },
   { source: 'ticketmaster', title: 'Ticketmaster Orders', origin: 'https://www.ticketmaster.com', path: '/user' },
   { source: 'meetup', title: 'Meetup Events', origin: 'https://www.meetup.com', path: '/' },
 ];
@@ -189,6 +197,7 @@ module.exports = {
   LIFE_SOURCES,
   ACCEPTED_SOURCES,
   SHOP_SOURCE_DEFS,
+  REGIONAL_SHOP_HOSTS,
   SOCIAL_SOURCE_DEFS,
   TRAVEL_SOURCE_DEFS,
   LIFE_SOURCE_DEFS,

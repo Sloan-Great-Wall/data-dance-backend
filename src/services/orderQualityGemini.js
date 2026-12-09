@@ -58,14 +58,6 @@ function qualityPrompt(rows) {
   ].join('\n');
 }
 
-function acceptedIds(parsed) {
-  const ids = new Set();
-  for (const id of parsed?.accept || []) {
-    if (id) ids.add(String(id));
-  }
-  return ids;
-}
-
 /**
  * @param {Array} items rows that already passed structural validation
  * @param {(prompt: string, model: string) => Promise<object>} [ask]
@@ -84,32 +76,26 @@ async function reviewAccountRecords(items, ask = callGeminiJson) {
   if (!gated.length) return { accepted, rejected };
 
   const model = defaultGeminiModel();
-  const allowed = new Set();
-  const reasons = new Map();
   for (let i = 0; i < gated.length; i += CHUNK_SIZE) {
     const chunk = gated.slice(i, i + CHUNK_SIZE);
+    let decision;
     try {
-      const parsed = await ask(qualityPrompt(chunk.map((row) => briefRow(row.item, row.reviewId))), model);
-      const chunkAllowed = acceptedIds(parsed);
-      for (const row of chunk) {
-        if (chunkAllowed.has(row.reviewId)) allowed.add(row.reviewId);
-        else {
-          const reason = (parsed?.reject || []).find((entry) => String(entry?.id || '') === row.reviewId);
-          reasons.set(row.reviewId, clean(reason?.reason || 'not an own record', 160));
-        }
-      }
+      decision = await ask(qualityPrompt(chunk.map(row => briefRow(row.item, row.reviewId))), model);
     } catch {
-      for (const row of chunk) reasons.set(row.reviewId, 'quality check unavailable');
+      // Missing decisions stay uncredited and can be retried.
     }
-  }
-
-  for (const row of gated) {
-    if (allowed.has(row.reviewId)) accepted.push(row.item);
-    else {
-      rejected.push({
-        item: row.item,
-        reason: reasons.get(row.reviewId) || 'not an own record',
-      });
+    const allowed = new Set(Array.isArray(decision?.accept) ? decision.accept : []);
+    const denied = new Map((Array.isArray(decision?.reject) ? decision.reject : [])
+      .filter(entry => entry && typeof entry.id === 'string')
+      .map(entry => [entry.id, clean(entry.reason || 'not an own record', 160)]));
+    for (const { item, reviewId } of chunk) {
+      if (allowed.has(reviewId) && !denied.has(reviewId)) {
+        accepted.push(item);
+      } else if (denied.has(reviewId) && !allowed.has(reviewId)) {
+        rejected.push({ item, code: 'not_own_record', reason: denied.get(reviewId) });
+      } else {
+        rejected.push({ item, code: 'quality_review_unavailable', reason: 'quality check unavailable' });
+      }
     }
   }
   return { accepted, rejected };

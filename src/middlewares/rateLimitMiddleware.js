@@ -182,6 +182,7 @@ const rateLimiters = {
   // Strict limit for upload endpoints
   upload: createRateLimiter({
     name: 'upload',
+    code: 'upload_rate_limited',
     windowMs: 60 * 1000, // 1 minute
     max: 10, // 10 requests per minute
     message: 'Upload rate limit exceeded. Please wait before uploading more data.',
