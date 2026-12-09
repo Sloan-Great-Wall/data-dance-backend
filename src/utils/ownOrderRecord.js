@@ -151,6 +151,12 @@ function isOwnAccountRecord(item) {
   if (CORE_RECORD_SOURCES.has(source)) return isCoreAccountRecord(source, payload, page);
   const recordId = ownAccountRecordId(payload);
   if (!recordId || !page || !isPersonalRecordsUrl(page.href)) return false;
+  if (source === 'deliveroo') {
+    // Accept the Wallet's UK order page and the previous .com entry.
+    if (page.host === 'deliveroo.com' || page.host.endsWith('.deliveroo.com')) return true;
+    const ukHost = page.host === 'deliveroo.co.uk' || page.host.endsWith('.deliveroo.co.uk');
+    return ukHost && /^\/orders(?:\/|$)/i.test(new URL(page.href).pathname);
+  }
   const expected = sourceHost(source);
   if (expected && !sameSite(expected, page.host)) return false;
   return true;

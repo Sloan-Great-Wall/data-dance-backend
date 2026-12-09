@@ -5,6 +5,7 @@ const { calculateAmazonDataPoints, calculateDataPoints, getDataRules } = require
 const { CRAWLER_MESSAGES } = require('../constants/messages');
 const {
   CORE_SOURCES,
+  crawlerSourceUnavailableReason,
   isAcceptedCrawlerSource,
   isCatalogCrawlerSource,
   isSocialCrawlerSource,
@@ -326,7 +327,16 @@ function validateDataItem(item) {
   const errors = [];
   const warnings = [];
 
-  if (item && item.source) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return { errors: [CRAWLER_MESSAGES.INVALID_PAYLOAD], warnings };
+  }
+
+  const unavailable = crawlerSourceUnavailableReason(item.source);
+  if (unavailable) {
+    return { errors: [unavailable], warnings, reason: 'source_unavailable' };
+  }
+
+  if (item.source) {
     item.source = normalizeCrawlerSource(item.source);
   }
 

@@ -66,7 +66,7 @@ const LIFE_SOURCE_DEFS = [
   { source: 'uber', title: 'Uber Trips', origin: 'https://riders.uber.com', path: '/trips' },
   { source: 'ubereats', title: 'Uber Eats Orders', origin: 'https://www.ubereats.com', path: '/orders' },
   { source: 'doordash', title: 'DoorDash Orders', origin: 'https://www.doordash.com', path: '/orders' },
-  { source: 'deliveroo', title: 'Deliveroo Orders', origin: 'https://deliveroo.com', path: '/orders' },
+  { source: 'deliveroo', title: 'Deliveroo Orders', origin: 'https://deliveroo.co.uk', path: '/orders' },
   { source: 'foodpanda', title: 'foodpanda Orders', origin: 'https://www.foodpanda.com', path: '/orders' },
   { source: 'eventbrite', title: 'Eventbrite Events', origin: 'https://www.eventbrite.com', path: '/u/me/' },
   { source: 'ticketmaster', title: 'Ticketmaster Orders', origin: 'https://www.ticketmaster.com', path: '/user' },
@@ -102,6 +102,13 @@ function normalizeCrawlerSource(source) {
   const raw = String(source || '').trim().toLowerCase();
   if (!raw) return '';
   return SOURCE_ALIASES[raw] || raw;
+}
+
+// Keep historical tasks readable while new collection is unavailable.
+function crawlerSourceUnavailableReason(source) {
+  return normalizeCrawlerSource(source) === 'discord'
+    ? 'Discord collection is temporarily unavailable.'
+    : null;
 }
 
 function isAcceptedCrawlerSource(source) {
@@ -188,6 +195,7 @@ module.exports = {
   SOURCE_ALIASES,
   normalizeCrawlerSource,
   isAcceptedCrawlerSource,
+  crawlerSourceUnavailableReason,
   isShopCrawlerSource,
   isSocialCrawlerSource,
   isTravelCrawlerSource,

@@ -11,7 +11,7 @@ const {
 } = require('../services/businessRulesService');
 const logger = createLogger('crawlerController');
 const { hasActiveConsent, isCEndSubject } = require('../services/dataLicenceConsent');
-const { isSocialCrawlerSource } = require('../constants/crawlerSources');
+const { isSocialCrawlerSource, crawlerSourceUnavailableReason } = require('../constants/crawlerSources');
 
 /**
  * GET /api/crawler-tasks
@@ -62,6 +62,7 @@ async function getCrawlerTasks(req, res) {
       description: task.description,
       source: task.source,
       status: task.status,
+      available: !crawlerSourceUnavailableReason(task.source),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       recordCount: task.recordCount,
@@ -112,6 +113,10 @@ async function createCrawlerTask(req, res) {
       });
     }
 
+    const unavailable = crawlerSourceUnavailableReason(canonicalSource);
+    if (unavailable) {
+      return res.status(409).json({ status: 'fail', code: 'source_unavailable', message: unavailable });
+    }
     const task = await crawlerService.getOrCreateCrawlerTask(userId, canonicalSource, taskId || null);
 
     const template = task.taskId ? crawlerService.getTaskTemplate(canonicalSource, task.taskId) : null;
@@ -181,7 +186,7 @@ async function uploadData(req, res) {
     
     // Handle both {"data": [...]} and direct [...] formats
     let dataItems;
-    if (req.body.data) {
+    if (req.body?.data) {
       dataItems = Array.isArray(req.body.data) ? req.body.data : [req.body.data];
     } else if (Array.isArray(req.body)) {
       dataItems = req.body;
@@ -197,7 +202,8 @@ async function uploadData(req, res) {
     }
 
     // Auto-determine task based on data source
-    let validItems = [];
+    const validItems = [];
+    const submittedIndexes = [];
     const validationErrors = [];
 
     for (let i = 0; i < dataItems.length; i++) {
@@ -206,18 +212,28 @@ async function uploadData(req, res) {
       const itemErrors = validation.errors || [];
       
       if (itemErrors.length > 0) {
-        validationErrors.push(`Item ${i + 1}: ${itemErrors.join(', ')}`);
+        validationErrors.push({
+          index: i,
+          reason: validation.reason || 'validation_error',
+          reasonText: itemErrors.join(', '),
+          errors: itemErrors
+        });
         continue;
       }
 
       validItems.push(item);
+      submittedIndexes.push(i);
     }
 
     if (validItems.length === 0) {
       return res.status(400).json({
         status: 'error',
         message: 'No valid data items found',
-        details: validationErrors
+        details: validationErrors.map(row => `Item ${row.index + 1}: ${row.reasonText}`),
+        data: {
+          submittedCount: dataItems.length, uploadedCount: 0, duplicatesCount: 0,
+          rejectedCount: validationErrors.length, rejectedDetails: validationErrors, pointsEarned: 0
+        }
       });
     }
 
@@ -263,12 +279,21 @@ async function uploadData(req, res) {
     // Upload all data at once - the service will handle source grouping internally
     const result = await crawlerService.uploadCrawlerData(validItems, userId);
 
-    // Enhanced response with detailed information
+    // Service detail indexes refer to the filtered batch. Restore request positions.
+    const serviceDetails = result.duplicateDetails.map(row => ({
+      ...row, index: submittedIndexes[row.index]
+    }));
+    const rejectedDetails = validationErrors.concat(serviceDetails.filter(row => row.reason !== 'duplicate_data'))
+      .sort((a, b) => a.index - b.index);
+
     const responseData = {
+      submittedCount: dataItems.length,
+      rejectedCount: rejectedDetails.length,
+      rejectedDetails,
       uploadedCount: result.uploadedCount,
       pointsEarned: result.pointsEarned,
       duplicatesCount: result.duplicatesCount || 0,
-      duplicateDetails: result.duplicateDetails || [],
+      duplicateDetails: serviceDetails,
       qualityReports: result.qualityReports || [],
       message: result.message || `Data uploaded successfully`
     };
