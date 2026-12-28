@@ -40,3 +40,5 @@ OPS_ADMIN_USERNAME=datadance-ops
 按 batch 关联 company_cases 和 transfers。document 记录 A、B 账号、操作版本和计划。approved_by、admin_login_at、initiated_at 记录审批账号、登录和批准时间。owner_login_at、owner_confirmed_at、owner_digest 记录 A 的授权。otp_started_at、executed_at 记录 B 的验证码申请时间和成功执行时间。cancelled_by 和 revoked_at 记录管理员撤销。单一账号只能证明使用了该登录身份，管理员密码不得共享。
 
 已执行的申请按原 reassign 回滚流程另行审核。回滚不会恢复旧会话。发现数据变化或原身份已被复用时停止自动回滚。
+
+[独立审计归档](../recovery-audit/README.md)由审计主机定时采集已提交的事件，记录审批、撤销和执行结果。需单独安装并配置告警。

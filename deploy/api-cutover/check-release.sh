@@ -7,7 +7,7 @@ node --test --test-concurrency=1 \
   test/unit/crawlerValidation.test.js
 ./node_modules/.bin/prisma generate
 node --test --test-concurrency=1 \
-  test/unit/authMiddlewareErrors.test.js test/unit/emailOtpLogin.test.js \
+  test/unit/recoveryAudit.test.js test/unit/authMiddlewareErrors.test.js test/unit/emailOtpLogin.test.js \
   test/unit/emailOtpHttp.test.js test/unit/web3authLogin.test.js test/unit/ssoHandoff.test.js
 export PG_BIN="${PG_BIN:-$(pg_config --bindir)}"
 bash test/account-transfer/run.sh node test/account-transfer/session-guard.cjs

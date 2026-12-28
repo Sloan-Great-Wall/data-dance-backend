@@ -372,6 +372,7 @@ async function main() {
   assert.equal(await resolve(b), target);
   await post('confirm', fresh, payload).expect(404);
   console.log('PASS operator rollback, no reactivation or replay');
+  await require('./audit-archive.cjs')(db, batch);
 }
 main()
   .catch((e) => {
