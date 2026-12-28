@@ -12,5 +12,6 @@ node --test --test-concurrency=1 \
 export PG_BIN="${PG_BIN:-$(pg_config --bindir)}"
 bash test/account-transfer/run.sh node test/account-transfer/session-guard.cjs
 bash test/account-transfer/run.sh node test/account-transfer/execute-http.cjs --manual
+bash test/account-transfer/run.sh node test/account-transfer/company-http.cjs
 bash test/account-transfer/run.sh node test/account-transfer/execute-http.cjs
 python3 deploy/api-cutover/test-release-audit.py

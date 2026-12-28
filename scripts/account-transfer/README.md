@@ -1,6 +1,6 @@
 # DDC account operations
 
-Operator CLI for two existing, verified DDC accounts. Run from the backend root on a trusted operator host. Generic CLI commands have no HTTP binding. A separate opt-in recovery worker handles only pre-approved cases. Deploy session guards before using identity reassignment. A login conflict alone never authorizes a transfer.
+Operator CLI for two existing, verified DDC accounts. Run from the backend root on a trusted operator host. Generic CLI commands have no HTTP binding. A separate opt-in recovery worker handles signed cases or [single-admin company recovery](company.md). Deploy session guards before using identity reassignment. A login conflict alone never authorizes a transfer.
 
 ## Business transfers
 
@@ -20,7 +20,7 @@ Both account IDs, mailboxes, Web3Auth identities, addresses, authentication reco
 
 Use `mode: "reassign"` only for a verified account recovery. Source A is the original account to **retain**. Target B supplies the replacement mailbox, Web3Auth provider pair and its verified wallet. B becomes disabled with a reserved invalid mailbox, no active wallet or provider and its original business records intact for review. The original A wallet and its assets remain separate. This operation gives no access to that wallet.
 
-1. Confirm recovery of A through an approved independent channel. Confirm control of B's exact social identity, its mailbox and its wallet with a fresh signed challenge. Confirm the user accepts the different wallet, disposition of B's records and old-wallet implications. A matching email, a login conflict or an operator's direction cannot substitute for ownership proof. Check partner matching by issuer and subject, active partner sessions, current and historical assets, pending activity and alternate credentials.
+1. For company recovery follow the [operator runbook](company.md). For wallet-signed cases confirm recovery of A through an approved independent channel. Confirm control of B's exact social identity, its mailbox and its wallet with a fresh signed challenge. Confirm the user accepts the different wallet, disposition of B's records and old-wallet implications. A matching email, a login conflict or an operator's direction cannot substitute for ownership proof. Check partner matching by issuer and subject, active partner sessions, current and historical assets, pending activity and alternate credentials.
 2. Apply the additive identity revision migration, regenerate Prisma and deploy every issuing and checking service including separate OTP, Web3Auth, consent, Developer and API workers. Verify stale and current sessions at each ingress. Freeze both accounts, drain queued jobs and in-flight logins, and clear outstanding authorization grants. Keep the recovery point and restricted operator journal available. If an existing journal accepts only business transfers, review its original constraint and apply [the operator upgrade](upgrade-identity.sql) with the journal owner.
 3. The generic CLI cannot apply identity reassignment outside the disposable regression database. The designated operator can initiate only the fixed, verified pair. Only a fresh destination confirmation can commit the reviewed case. A normal deployment does not publish the recovery worker.
 4. Retain the sealed preimage for rollback. Any changes to the protected records or reuse of an original login require separate review. Previously invalidated sessions must stay invalid.
@@ -89,7 +89,7 @@ bash test/account-transfer/run.sh node test/account-transfer/reassign.cjs google
 The new registration must have a distinct subject and no inherited tasks or points. These tests use in-memory mail and a synthetic verified identity at the resolver boundary. A verified original provider can still present its original wallet. Retiring the DDC login does not rotate that wallet. Refuse reversal with RETIRED_IDENTITY_REUSED if a third account now holds a saved email, provider pair or wallet. Keep all three accounts intact for review.
 
 
-## Consented recovery worker
+## Wallet-signed recovery worker (DDC_RECOVERY_MODE unset)
 
 The isolated HTTP worker in `src/recoveryServer.js` is separate from the API, login service and Admin UI. It is disabled by default. It cannot create cases, issue credentials, sign for either wallet, initiate transfers by mailbox, or roll back a transfer. The Admin UI can start a reviewed case only. It cannot finalize it.
 

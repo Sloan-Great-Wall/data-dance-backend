@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DDC · 账号恢复管理</title>
+<link rel="stylesheet" href="recovery.css">
+<script defer src="recovery.js"></script>
+<main>
+  <header>DDC　/　内部管理</header>
+  <h1>发起账号恢复</h1>
+  <form id="login" method="post">
+    <label>管理员账号<input autocomplete="username" value="datadance-ops" readonly></label>
+    <label>密码<input type="password" id="password" required autocomplete="current-password"></label>
+    <button>登录并查看当前申请</button>
+  </form>
+  <form id="prepare" hidden method="post" autocomplete="off">
+    <label>保留账号 A 的邮箱<input id="current" type="email" required maxlength="254"></label>
+    <label>接收账号 B 的邮箱<input id="replacement" type="email" required maxlength="254"></label>
+    <button>预览申请</button>
+  </form>
+  <section id="review" hidden>
+    <p id="summary"></p>
+    <p>保留 A 的 UUID 和业务数据，改用 B 的登录身份和钱包。B 原账号将停用，数据不合并。链上资产不转移，双方旧会话失效。</p>
+    <p>批准后，系统将记录管理员、两个账号编号和审批时间。请由 A 本人在已登录的 Wallet 中确认，再由 B 使用新验证码接收。</p>
+    <button id="accept" type="button">批准并发起申请</button>
+    <button id="cancel" class="secondary" type="button">撤销申请</button>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+</html>

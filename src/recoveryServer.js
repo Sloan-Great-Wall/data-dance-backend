@@ -1,6 +1,7 @@
 'use strict';
 // Never mount this worker on the general API, the operator login service or the public Web app.
 const express = require('express');
+const signedRecovery = require('./routes/consentedRecovery');
 const app = express();
 app.disable('x-powered-by');
 app.disable('etag');
@@ -13,7 +14,12 @@ app.use(
     next();
   },
   express.json({ limit: '1kb', inflate: false }),
-  require('./routes/consentedRecovery')
+  (req, res, next) => {
+    const mode = process.env.DDC_RECOVERY_MODE;
+    if (!mode) return signedRecovery(req, res, next);
+    if (mode === 'company') return require('./routes/companyRecovery')(req, res, next);
+    return res.sendStatus(404);
+  }
 );
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);

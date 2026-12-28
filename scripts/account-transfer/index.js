@@ -143,7 +143,7 @@ async function prepare(tx, r, pair, users) {
 async function run(tx, cmd, r) {
   const writing = ['apply', 'rollback'].includes(cmd);
   const exec = (sql) => tx.$executeRawUnsafe(sql);
-  if (!writing) await exec('SET TRANSACTION READ ONLY');
+
   await exec("SET LOCAL lock_timeout='2s'");
   await exec("SET LOCAL statement_timeout='8s'");
   await exec("SET LOCAL TIME ZONE 'UTC'");
@@ -262,6 +262,7 @@ async function main() {
   const db = new PrismaClient({ datasources: { db: { url: explicitUrl } }, log: [] });
   try {
     const result = await db.$transaction(async (tx) => {
+      if (cmd === 'plan' || cmd === 'status') await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
       // A CLI invocation has no destination consent or verified recovery case.
       // Direct identity writes are confined to the disposable regression cluster.
       if (cmd === 'apply' && r.mode === 'reassign') {
@@ -284,6 +285,37 @@ async function main() {
   }
 }
 // HTTP callers have no access to the generic CLI or the rollback command.
+// Preview inside the same transaction that records the operator's decision.
+exports.previewIdentity = async (tx, request) => {
+  check(request.mode === 'reassign', 'MODE_MISMATCH');
+  validate('plan', request);
+  return run(tx, 'plan', request);
+};
+// The operator decision and both authenticated user actions are the audit
+// record. Never invent external evidence references or accept them over HTTP.
+exports.applyApprovedRecovery = async (tx, request, approvalDigest, claims) => {
+  validate('plan', request);
+  check(request.mode === 'reassign' && digest.test(request.plan) &&
+    process.env.DDC_TRANSFER_WRITE === request.environment &&
+    process.env.DDC_RECOVERY_WORKER === 'true' && process.env.DDC_RECOVERY_MODE === 'company' &&
+    process.env.OPS_ADMIN_USERNAME === 'datadance-ops' && claims.id === request.target &&
+    claims.amr === 'email_otp' && claims.ver === 2 && Number.isSafeInteger(claims.otpStartedAt),
+    'RECOVERY_CONFIRMATION_REQUIRED');
+  const [audit] = await tx.$queryRaw`SELECT document,approved_by,initiated_at,owner_confirmed_at
+    FROM ddc_account_ops.company_cases WHERE batch=${request.batch}::uuid
+      AND approved_by='datadance-ops' AND admin_login_at IS NOT NULL
+      AND initiated_digest=${approvalDigest} AND owner_digest=${approvalDigest}
+      AND owner_login_at < initiated_at AND initiated_at <= owner_confirmed_at
+      AND owner_confirmed_at < ${new Date(claims.otpStartedAt)}
+      AND expires_at>clock_timestamp() AND revoked_at IS NULL AND executed_at IS NULL FOR UPDATE`;
+  const doc = audit && JSON.parse(audit.document);
+  check(doc && doc.version === 'company-session-consent-v1' &&
+    hash(doc) === approvalDigest && hash(doc.request) === hash(request), 'INVALID_APPROVAL');
+  const review = { flow:doc.version, operator:audit.approved_by, digest:approvalDigest,
+    approvedAt:audit.initiated_at, ownerConfirmedAt:audit.owner_confirmed_at,
+    destinationOtpAt:new Date(claims.otpStartedAt) };
+  return run(tx, 'apply', { ...request, review });
+};
 exports.applyConsentedIdentity = async (tx, request) => {
   check(request.mode === 'reassign', 'MODE_MISMATCH');
   validate('apply', request);

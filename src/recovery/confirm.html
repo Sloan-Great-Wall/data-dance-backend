@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DDC · 确认账号恢复</title>
+<link rel="stylesheet" href="recovery.css">
+<script defer src="recovery.js"></script>
+<main>
+  <header>DDC　/　账号安全</header>
+  <h1>确认账号恢复</h1>
+  <form id="login" method="post">
+    <label>新邮箱 B<input id="email" type="email" maxlength="254" autocomplete="email" required></label>
+    <button type="button" id="send" class="secondary">发送验证码</button>
+    <label>邮箱验证码<input id="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6}" maxlength="6"></label>
+    <button>登录并查看申请</button>
+  </form>
+  <section id="review" hidden>
+    <p id="summary"></p>
+    <p>确认后，你将使用新邮箱和对应钱包登录原账号 A，保留 A 的账号编号、积分和业务记录。</p>
+    <p>当前账号 B 将停用，B 的积分和数据不会合并到 A。双方旧会话失效。原钱包的链上资产不会转移。</p>
+    <p>如果你没有申请恢复，或邮箱不符，请关闭页面并联系支持。</p>
+    <button id="accept" type="button">我已了解并确认恢复</button>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+</html>
