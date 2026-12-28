@@ -143,7 +143,7 @@ async function prepare(tx, r, pair, users) {
 async function run(tx, cmd, r) {
   const writing = ['apply', 'rollback'].includes(cmd);
   const exec = (sql) => tx.$executeRawUnsafe(sql);
-  if (!writing) await exec('SET TRANSACTION READ ONLY');
+
   await exec("SET LOCAL lock_timeout='2s'");
   await exec("SET LOCAL statement_timeout='8s'");
   await exec("SET LOCAL TIME ZONE 'UTC'");
@@ -262,6 +262,7 @@ async function main() {
   const db = new PrismaClient({ datasources: { db: { url: explicitUrl } }, log: [] });
   try {
     const result = await db.$transaction(async (tx) => {
+      if (cmd === 'plan' || cmd === 'status') await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
       // A CLI invocation has no destination consent or verified recovery case.
       // Direct identity writes are confined to the disposable regression cluster.
       if (cmd === 'apply' && r.mode === 'reassign') {
@@ -284,6 +285,12 @@ async function main() {
   }
 }
 // HTTP callers have no access to the generic CLI or the rollback command.
+// Preview inside the same transaction that records the operator's decision.
+exports.previewIdentity = async (tx, request) => {
+  check(request.mode === 'reassign', 'MODE_MISMATCH');
+  validate('plan', request);
+  return run(tx, 'plan', request);
+};
 exports.applyConsentedIdentity = async (tx, request) => {
   check(request.mode === 'reassign', 'MODE_MISMATCH');
   validate('apply', request);

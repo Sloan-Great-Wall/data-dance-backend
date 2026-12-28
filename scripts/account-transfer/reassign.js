@@ -159,7 +159,10 @@ module.exports = async function reassign(tx, cmd, r, pair, users, receipt) {
     ]);
     if (cmd === 'plan') return { state: 'preview', batch: r.batch, mode: r.mode, plan, validUntil, summary };
     check(plan === r.plan, 'STALE_PLAN');
-    await init(tx);
+    const [journalState] = await tx.$queryRawUnsafe(
+      "SELECT to_regclass('ddc_account_ops.transfers') IS NOT NULL AS present"
+    );
+    if (!journalState.present) await init(tx);
     // Older operator journals only allowed the two business-transfer modes.
     const [schema] = await tx.$queryRawUnsafe(`SELECT pg_get_constraintdef(oid) AS spec
       FROM pg_constraint WHERE conrelid='ddc_account_ops.transfers'::regclass

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DDC · 账号恢复管理</title>
+<link rel="stylesheet" href="recovery.css">
+<script defer src="recovery.js"></script>
+<main>
+  <header>DDC　/　内部管理</header>
+  <h1>发起账号恢复</h1>
+  <form id="login" method="post">
+    <label>管理员账号<input autocomplete="username" value="datadance-ops" readonly></label>
+    <label>密码<input type="password" id="password" required autocomplete="current-password"></label>
+    <button>登录并查看当前申请</button>
+  </form>
+  <form id="prepare" hidden method="post" autocomplete="off">
+    <label>保留账号 A 的邮箱<input id="current" type="email" required maxlength="254"></label>
+    <label>接收账号 B 的邮箱<input id="replacement" type="email" required maxlength="254"></label>
+    <label>内部核验工单号<input id="ticket" required pattern="[A-Za-z0-9_\-]{3,64}" placeholder="仅填编号，不填个人资料"></label>
+    <p>请确认工单中已记录以下核验结果</p>
+    <label><input type="checkbox" required> 已核实 A 持有人的身份和账号归属</label>
+    <label><input type="checkbox" required> A 持有人已同意本次恢复和指定的新邮箱</label>
+    <label><input type="checkbox" required> 已核对两边的钱包绑定、资产及合作方影响</label>
+    <label><input type="checkbox" required> 已确认会话撤销生效，相关写入和授权已处理</label>
+    <button>预览申请</button>
+  </form>
+  <section id="review" hidden>
+    <p id="summary"></p>
+    <p>保留 A 的 UUID 和业务数据，改用 B 的登录身份和钱包。B 原账号将停用，数据不合并。链上资产不转移，双方旧会话失效。</p>
+    <button id="accept" type="button">核对无误，发起申请</button>
+    <button id="cancel" class="secondary" type="button">撤销申请</button>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+</html>
