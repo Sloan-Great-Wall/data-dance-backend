@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import login_report as report
 import login_alerts
+from vitals import Pages
 import summarize as m
 
 STATE = Path('/run/ddc-login-guard')
@@ -46,6 +47,10 @@ LIMIT_MS = {'p50Ms': 8000, 'p90Ms': 20000, 'authReplyP50Ms': 8000,
             'authReplyP90Ms': 15000, 'otpSendP50Ms': 5000, 'otpSendP90Ms': 10000}
 
 
+NATIVE_STEPS = ('actionOnly', 'providerOnly', 'sdkSeen', 'connectSeen',
+                'tabSeen', 'returned', 'account', 'otp')
+
+
 def current_checks(rows, end, hours):
     by_platform = defaultdict(Counter)
     findings = {}
@@ -69,6 +74,12 @@ def current_checks(rows, end, hours):
         failed = counts.get('failed', 0)
         stats = by_platform[platform]
         stats.update(attempts=n, missing=missing, failed=failed)
+        if platform in ('android', 'ios'):
+            # Missing terminal != failure. Include unclassified builds, and avoid
+            # blaming the SDK when the client sent no native checkpoint at all.
+            steps = row.get('nativeEvidence', {})
+            for label in NATIVE_STEPS:
+                stats[label] += steps.get('noTerminal/' + label, 0)
         known_release = m.RELEASE.fullmatch(release)
         if not known_release:
             stats.update(unclassifiedRelease=n)
@@ -91,6 +102,10 @@ def current_checks(rows, end, hours):
         prefix = f'{platform}/all/{hours}h/'
         for key in ('unclassified', 'unclassifiedRelease', 'missing'):
             rate(prefix, key, counts[key], counts['attempts'])
+        rate(prefix, 'explicitFailures', counts['failed'], counts['attempts'])
+        if platform in ('android', 'ios'):
+            for label in NATIVE_STEPS:
+                rate(prefix, 'noTerminal/' + label, counts[label], counts['attempts'])
         rate(prefix, 'unclassifiedFailures', counts['unclassifiedFailures'], counts['failed'])
     return findings
 
@@ -131,7 +146,10 @@ def collect(worker, now):
         start = end - 48*HOUR
         from release_registry import registry
         versions, _ = registry(ROOT.parent)
-        state, reasons = report.read(report.logs(start-m.WAIT,now),start,now,versions)
+        pages = Pages()
+        state, reasons = report.read(report.logs(start-m.WAIT,now),start,now,versions,pages)
+        result['lcp24h'] = pages.summary(now-24*HOUR, now)
+        result['lcp24h']['partial'] = state.first_log > now-24*HOUR
         result['login'] = {'comparisons':{}, 'alerts':[], 'windows':{},
                            'staleActions':stale_actions(state, now), 'currentChecks':{}}
         for hours in (6,24):
@@ -156,6 +174,13 @@ def signals(snapshot):
     if db['status']=='error':
         warnings.append('database_unavailable')
     warnings.extend(api_warnings(api) if api else ['api_unavailable'])
+    pages = snapshot.get('lcp24h', {})
+    if pages.get('overflow'):
+        warnings.append('lcp_overflow')
+    elif not pages.get('partial'):
+        for platform, values in pages.get('platforms', {}).items():
+            if (values.get('p75Ms') or 0) > 2500:
+                warnings.append(platform + '/24h/slow_lcp_p75')
     if login is None:
         warnings.append('login_unavailable')
     else:

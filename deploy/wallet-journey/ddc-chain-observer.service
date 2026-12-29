@@ -1,0 +1,24 @@
+[Unit]
+Description=DDC public chain and bridge observations
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+Group=www-data
+RuntimeDirectory=ddc-chain-observer
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+EnvironmentFile=/etc/ddc-chain-observer.env
+ExecStart=/usr/bin/python3 -IB /opt/ddc/wallet-journey/chain_health.py --wallet $DDC_WALLET_NODE --write
+TimeoutStartSec=25
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+UMask=0027
+LimitCORE=0
+MemoryMax=96M

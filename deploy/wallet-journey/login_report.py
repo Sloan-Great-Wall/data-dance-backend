@@ -43,7 +43,7 @@ def logs(start, end):
             raise RuntimeError('collector read failed')
 
 
-def read(lines, start, asof, versions):
+def read(lines, start, asof, versions, pages=None):
     state = m.Journeys(versions)
     reasons = defaultdict(set)
     window = m.WINDOW
@@ -60,6 +60,14 @@ def read(lines, start, asof, versions):
                 continue
             if not start - m.WAIT <= received <= asof:
                 continue
+            if pages is not None and b'wallet_page_vital' in line:
+                try:
+                    row = json.loads(line.partition(b' ')[2])
+                    if isinstance(row, dict) and row.get('event') == 'wallet_page_vital':
+                        pages.record(row.get('pageVital'), received)
+                        continue
+                except (ValueError, RecursionError):
+                    continue
             state.evidence(line, asof)
             if b'loginFailures' not in line:
                 continue

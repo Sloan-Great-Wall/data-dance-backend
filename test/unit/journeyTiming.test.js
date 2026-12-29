@@ -323,3 +323,64 @@ test('native installation labels are optional, bounded and platform specific', a
   assert.equal(logged.length,5);
   assert.deepEqual(timingLog(logged[0]).events,[e]);
 });
+
+test('isolates one bounded document sample and keeps login, origin and field restrictions', async () => {
+  const { send, logged } = fixture();
+  const page = { stage: 'page_lcp', platform: 'web', flow: randomUUID(), release: 'a'.repeat(40), lcpMs: 2300 };
+  const login = { stage: 'login_action', flow: page.flow, platform: 'web', at: Date.now() };
+  for (const lcpMs of [0, 120001, -2, 2.4, true, null, 'email']) {
+    await send(JSON.stringify([{ ...page, lcpMs }])).expect(400);
+  }
+  for (const extra of [{ url: 'test' }, { platform: 'other' }, { flow: 'wallet' },
+    { release: 'prod' }, { stage: 'login_action' }]) {
+    await send(JSON.stringify([{ ...page, ...extra }])).expect(400);
+  }
+  await send(JSON.stringify([page, login])).expect(400);
+  await send(JSON.stringify([page]), 'https://dataplanet.cc').expect(403);
+  for (const lcpMs of [2300, 'unsupported', 'unobserved']) {
+    await send(JSON.stringify([{ ...page, lcpMs }])).expect(204);
+  }
+  assert.equal(logged.length, 3);
+  assert.deepEqual(timingLog(logged[0]), { event: 'wallet_page_vital', pageVital: page });
+});
+
+test('document observer uses the last paint, drains queued entries and sends once without credentials', async () => {
+  const { readFileSync } = require('node:fs');
+  const vm = require('node:vm');
+  const code = readFileSync(require.resolve('../../deploy/wallet-journey/page-lcp.mjs'), 'utf8')
+    .replace('export function', 'function');
+  const posts = [];
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const window = new EventTarget();
+  class PerformanceObserver {
+    static supportedEntryTypes = ['largest-contentful-paint'];
+    constructor(callback) { this.callback = callback; }
+    observe(options) {
+      assert.equal(options.buffered, true);
+      this.callback({ getEntries: () => [{ startTime: 100, url: 'secret' }] });
+    }
+    takeRecords() { return [{ startTime: 350.8, element: 'private' }]; }
+    disconnect() {}
+  }
+  const options = { endpoint: '/api/app/journey-timing', platform: 'android', release: 'd'.repeat(40) };
+  function run(observer) {
+    vm.runInNewContext(code+'\nobservePageLcp(options); observePageLcp(options);', {
+      PerformanceObserver: observer, crypto: { randomUUID }, window, document, options,
+      fetch: async (url, init) => { posts.push({ url, ...init }); }
+    });
+  }
+  run(PerformanceObserver);
+  window.dispatchEvent(new Event('pointerdown'));
+  window.dispatchEvent(new Event('pagehide'));
+  assert.equal(posts.length, 1);
+  assert.equal(JSON.parse(posts[0].body)[0].lcpMs, 351);
+  assert.equal(posts[0].credentials, 'omit');
+  assert.equal(posts[0].referrerPolicy, 'no-referrer');
+  assert.doesNotMatch(posts[0].body, /secret|private/);
+  run(undefined);
+  assert.equal(JSON.parse(posts[1].body)[0].lcpMs, 'unsupported');
+  document.visibilityState = 'hidden';
+  run(PerformanceObserver);
+  window.dispatchEvent(new Event('pagehide'));
+  assert.equal(posts.length, 2);
+});

@@ -4,7 +4,8 @@ cd "$(dirname "$0")/../.."
 export NODE_ENV=test
 node --test --test-concurrency=1 \
   test/unit/recoveryReviewRegistry.test.js test/unit/loginObservation.test.js test/unit/appVersionPolicy.test.js \
-  test/unit/crawlerValidation.test.js
+  test/unit/crawlerValidation.test.js test/unit/journeyTiming.test.js
+(cd deploy/wallet-journey && python3 -B -m unittest test_observer test_guard test_ops_report test_login_report)
 ./node_modules/.bin/prisma generate
 node --test --test-concurrency=1 \
   test/unit/authMiddlewareErrors.test.js test/unit/emailOtpLogin.test.js \

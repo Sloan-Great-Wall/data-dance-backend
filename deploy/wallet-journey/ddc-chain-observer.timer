@@ -1,0 +1,10 @@
+[Unit]
+Description=Check DDC chain every five minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

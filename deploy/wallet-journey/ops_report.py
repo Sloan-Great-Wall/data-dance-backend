@@ -14,9 +14,46 @@ ROUTE = '/api/ops/wallet-login-report'
 
 
 GUARD = Path('/run/ddc-login-guard/current.json')
+CHAIN = Path('/run/ddc-chain-observer/current.json')
 
 
-def guard_summary():
+def chain_summary():
+    # The network probe has no access to Docker or login records. Only share
+    # fixed status fields: no RPC payloads, provider endpoints or error text.
+    try:
+        if not 0 <= time.time() - CHAIN.stat().st_mtime < 900:
+            return {'warnings':['stale']}
+        if CHAIN.stat().st_size > 8192:
+            raise ValueError('oversize chain report')
+        record = json.loads(CHAIN.read_bytes())
+        if not 0 <= time.time() - record['at'] < 900:
+            return {'warnings':['stale']}
+        names = {'explorer', 'testnet', 'alpha'}
+        warnings = record['warnings']
+        if (not isinstance(warnings, list) or
+                any(not re.fullmatch(r'[a-z_]{1,48}', w) for w in warnings)
+                or record['wallet'] not in names
+                or record['bridge'] not in ('unavailable', 'unverified', 'maintenance')
+                or record['checkpoint'] is not None and type(record['checkpoint']) is not int
+                or any(name not in names or type(value) is not bool
+                       for name,value in record['walletMatches'].items())):
+            raise ValueError('unexpected chain record')
+        nodes = {}
+        for name, node in record['nodes'].items():
+            fields = ('height', 'timestamp', 'chainId')
+            if name not in names or not all(type(node[k]) is int for k in fields):
+                raise ValueError('unexpected node')
+            nodes[name] = {k:node[k] for k in fields}
+        return dict(at=record['at'], wallet=record['wallet'], nodes=nodes,
+                    checkpoint=record['checkpoint'], walletMatches=record['walletMatches'],
+                    bridge=record['bridge'], warnings=warnings)
+    except FileNotFoundError:
+        return None  # Optional on deployments without the chain timer.
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        return {'warnings':['unavailable']}
+
+
+def login_summary():
     try:
         if not 0 <= time.time() - GUARD.stat().st_mtime < 1500:
             return None
@@ -30,10 +67,28 @@ def guard_summary():
                     return f'{value*100:.1f}%' if a['metric'].endswith('Rate') else f'{value/1000:.2f}s'
                 warnings[warnings.index(prefix)] = (f"{prefix} · {display(a['previous'])} (n={a['previousN']})"
                     f" → {display(a['current'])} (n={a['currentN']})")
-        return dict(at=snapshot['at'], warnings=warnings,
-                    comparable=bool((snapshot['login'] or {}).get('comparisons')))
+        result = dict(at=snapshot['at'], warnings=warnings,
+                      comparable=bool(login.get('comparisons')))
+        if 'lcp24h' in snapshot:
+            result['lcp24h'] = snapshot['lcp24h']
+        if login.get('currentChecks'):
+            result['currentChecks'] = login['currentChecks']
+        return result
     except (ValueError, TypeError, AttributeError, OSError, KeyError):
         return None
+
+
+def guard_summary():
+    login = login_summary()
+    chain = chain_summary()
+    if not chain:
+        return login
+    if login is None:
+        login = dict(at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(chain.get('at', 0))),
+                     warnings=['login_guard_unavailable'], comparable=False)
+    login['chain'] = chain
+    login['warnings'].extend('chain/' + w for w in chain['warnings'])
+    return login
 
 
 def check(header):

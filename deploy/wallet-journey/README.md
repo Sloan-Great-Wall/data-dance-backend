@@ -330,3 +330,71 @@ Private rows include reported appVersion, appBuild and installSource when availa
 These are diagnostic hints and cannot authorize operations. Public build labels
 require a release receipt. Old missing data remains unknown, and a received but
 unregistered release is distinct. Version comparisons are within one platform.
+
+### Unified Wallet observer
+
+The authenticated GET /api/ops/wallet-login-report continues to return guard.warnings for
+the existing admin UI. The extra fields below are private. Never copy a guard snapshot
+into the public experience feed. The signal labels describe observations, not causes.
+
+| Field | What to inspect |
+| --- | --- |
+| guard.currentChecks | Counts and denominators for active 6h and 24h checks. Platform-wide explicitFailures includes builds with unknown versions or channels. |
+| guard.lcp24h | Foreground document samples by platform, including unsupported and unobserved counts. P75 needs 20 valid values. A full, non-overflowing window above 2500 ms raises a warning. |
+| guard.chain | Configured Wallet node, node heights and times, common checkpoint, hash agreement, bridge landing status and warnings. |
+
+Native reports already include SDK start, browser launch, callback, foreground, restart,
+retry, sign-in, profile, session and home checkpoints. The guard reports the most
+advanced observed step on attempts without a terminal after 20 minutes. The existing
+threshold is at least 30 valid attempts and at least 20% of them in the same category.
+A providerOnly warning calls for checking SDK start and telemetry delivery. A tabSeen
+warning calls for checking browser return and restart evidence. Neither proves a crash.
+Compare the authenticated report's nativeEvidence and deliveryRows before changing login.
+
+#### Rollout and verification
+
+1. Install vitals.py alongside guard.py, login_report.py and summarize.py. Update
+   ops_report.py and restart the existing report process. Leave the report socket
+   and authentication policy unchanged. The login guard retains its Unix-only sandbox.
+2. Update the standalone journey collector to use the matching journeyTiming route and
+   timingLog serializer. Verify a test document posts a singleton text/plain array and
+   creates one wallet_page_vital record with no login or Planet outcome. Keep the
+   existing login and Planet tests passing before enabling clients.
+3. Bundle page-lcp.mjs into the Wallet entry point and call once early in a foreground
+   document. Use the current build's full Git SHA, platform and existing collector URL.
+
+   ~~~js
+   import { observePageLcp } from './page-lcp.mjs';
+   observePageLcp({ platform, release, endpoint: apiBaseUrl.replace(/\/$/, '') + '/app/journey-timing' });
+   ~~~
+
+   This is a separate Wallet build step. Installing the backend alone does not activate
+   browser measurements. The module uses the last buffered LCP candidate at interaction
+   or hide. It measures the document, not a SPA transition or time until Wallet accepts
+   input. Do not inject it into a third-party page. Unsupported engines are counted
+   separately. A missing sample is never converted to zero. The private aggregation
+   uses collector receipt time and excludes conflicting duplicate page IDs.
+4. Install chain_health.py in /opt/ddc/wallet-journey and the ddc-chain-observer service
+   and timer in /etc/systemd/system. Set DDC_WALLET_NODE in /etc/ddc-chain-observer.env
+   to the deployed Wallet RPC label (alpha, explorer, or testnet). Confirm this with
+   each client release. This is configuration, not automatic detection of a user's RPC.
+   Run a read-only check first, then enable the timer on the monitoring host.
+
+   ~~~sh
+   python3 -IB /opt/ddc/wallet-journey/chain_health.py --wallet alpha
+   systemctl daemon-reload
+   systemctl enable --now ddc-chain-observer.timer
+   systemctl start ddc-chain-observer.service
+   ~~~
+
+   Check guard.chain after the first run and alert on a missing snapshot if enabled.
+   Snapshots become stale after 15 minutes. The five-minute probe has no Docker access
+   or signing credentials. It reads chain ID, latest block, and hashes 64 blocks behind
+   the lower Wallet/Explorer head. This depth is a comparison margin, not a finality
+   guarantee. The two nodes can share an ID and genesis and still have divergent
+   histories. A bridge page without the maintenance notice is unverified. Confirm
+   settlement separately before moving funds. No result switches an RPC or sends a transaction.
+
+To roll back, disable the client call before reverting the collector. Disable the chain
+timer, remove its snapshot, and restore the previous guard and report reader together.
+Keep the login, SSO and account services running throughout.

@@ -80,6 +80,16 @@ function validInstall(event) {
 }
 const allowedKeys = new Set([...requiredKeys, ...installFields, 'channel', 'visibility', 'release', 'reason', 'phase', 'requestId', 'attempt', 'delivery', 'otpNetwork']);
 
+// A document sample has its own random ID, never an account or login flow.
+function pageSample(e) {
+  return e && e.stage === 'page_lcp' && platforms.has(e.platform) &&
+    typeof e.flow === 'string' && flowId.test(e.flow) &&
+    Object.keys(e).every(k => ['stage','platform','flow','release','lcpMs'].includes(k)) &&
+    typeof e.release === 'string' && /^[a-f0-9]{40}$/.test(e.release) &&
+    (['unsupported', 'unobserved'].includes(e.lcpMs) ||
+      (Number.isInteger(e.lcpMs) && e.lcpMs > 0 && e.lcpMs <= 120000));
+}
+
 function validEvent(event, now) {
   return event !== null && typeof event === 'object' &&
     requiredKeys.every(key => Object.hasOwn(event, key)) && Object.keys(event).every(key => allowedKeys.has(key)) && validInstall(event) &&
@@ -118,6 +128,9 @@ function validEvent(event, now) {
 // Keep the original monitor's strict event shape. Optional diagnostics are bounded
 // side records linked to the same anonymous terminal, outside the event array.
 function timingLog(events) {
+  if (events.length === 1 && pageSample(events[0])) {
+    return { event: 'wallet_page_vital', pageVital: events[0] };
+  }
   const loginFailures = [];
   const otpNetworks = [];
   const providerReturns = events.filter(event => returnStages.has(event.stage));
@@ -174,6 +187,10 @@ function journeyTiming(record, env = process.env) {
       const now = Date.now();
       if (planet && (!Array.isArray(events) || events.length !== 1 || !planetStages.has(events[0]?.stage) ||
         events[0].platform !== 'web' || Object.keys(events[0]).length !== requiredKeys.length)) return res.sendStatus(403);
+      if (!planet && Array.isArray(events) && events.length === 1 && pageSample(events[0])) {
+        record(events);
+        return res.status(204).end();
+      }
       if (!Array.isArray(events) || !events.length || events.length > 12 ||
           !events.every(event => validEvent(event, now) && planet === planetStages.has(event.stage))) return res.sendStatus(400);
       record(events);
